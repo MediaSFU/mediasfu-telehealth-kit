@@ -1,0 +1,24 @@
+{
+  "version": "2026-10-v1",
+  "note": "Template wording. Have your clinical and legal advisers adapt it to your practice, country and language before use.",
+  "consult": {
+    "title": "Video consultation",
+    "points": [
+      "You are about to talk to {doctorName} by video. A physical examination is not possible over video; the doctor may ask you to visit in person.",
+      "Your name, age and the reason for your visit are shared with the doctor and kept in your visit record by {clinicName}.",
+      "If someone is helping you (a family member, caregiver or interpreter), they may join with your permission.",
+      "You can end the call at any time."
+    ],
+    "agree": "I agree to a video consultation"
+  },
+  "recording": {
+    "title": "Recording and notes",
+    "points": [
+      "With your permission, the consultation is recorded and an assistant drafts notes for the doctor to check.",
+      "The doctor reviews every note and prescription before it is final.",
+      "{clinicName} keeps the recording and notes in its own storage under its retention policy. You can ask for a copy or for deletion."
+    ],
+    "agree": "I agree to recording and AI-drafted notes",
+    "decline": "No recording, please"
+  }
+}

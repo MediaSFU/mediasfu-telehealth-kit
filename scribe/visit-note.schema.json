@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mediasfu.telehealth.visit-note/v1",
+  "title": "Telehealth visit note (draft until signed)",
+  "type": "object",
+  "required": ["schema", "language", "summary", "prescriptionDraft", "review"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "mediasfu.telehealth.visit-note/v1" },
+    "language": { "type": "string", "maxLength": 24 },
+    "summary": {
+      "type": "object",
+      "required": ["chiefComplaint", "history", "examination", "assessment", "plan", "redFlags", "followUp"],
+      "additionalProperties": false,
+      "properties": {
+        "chiefComplaint": { "type": "string", "maxLength": 4000 },
+        "history": { "type": "string", "maxLength": 4000 },
+        "examination": { "type": "string", "maxLength": 4000, "description": "Only what the doctor observed on video or the patient reported." },
+        "assessment": { "type": "string", "maxLength": 4000, "description": "As stated by the doctor." },
+        "plan": { "type": "string", "maxLength": 4000 },
+        "redFlags": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 300 } },
+        "followUp": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 300 } }
+      }
+    },
+    "prescriptionDraft": {
+      "type": "object",
+      "required": ["items", "advice", "investigations"],
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["medicine"],
+            "additionalProperties": false,
+            "properties": {
+              "medicine": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "strength": { "type": "string", "maxLength": 300 },
+              "dose": { "type": "string", "maxLength": 300 },
+              "frequency": { "type": "string", "maxLength": 300 },
+              "duration": { "type": "string", "maxLength": 300 },
+              "route": { "type": "string", "maxLength": 300 },
+              "instructions": { "type": "string", "maxLength": 300 }
+            }
+          }
+        },
+        "advice": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 300 } },
+        "investigations": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 300 } }
+      }
+    },
+    "review": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["draft", "signed"] },
+        "signedBy": { "type": "string", "maxLength": 200 },
+        "registrationNumber": { "type": "string", "maxLength": 60 },
+        "signedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}
