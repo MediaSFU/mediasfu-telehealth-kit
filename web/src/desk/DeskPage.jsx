@@ -118,8 +118,9 @@ function ShareLink({ link, patientName }) {
 }
 
 function NewVisitDrawer({ token, onClose, onBooked }) {
-  const blank = () => ({ patientName: '', doctorName: readLocal('tk-doctor'), reason: '', patientLanguage: 'en', doctorLanguage: 'en', connection: 'qnhd' });
+  const blank = () => ({ patientName: '', doctorName: readLocal('tk-doctor'), reason: '', patientLanguage: 'en', doctorLanguage: 'en', connection: 'qnhd', signLanguage: false });
   const [form, setForm] = useState(blank);
+  const [signs, setSigns] = useState(null); // what the server offers: asl, bsl, asl-both or nothing
   const [booked, setBooked] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -131,6 +132,10 @@ function NewVisitDrawer({ token, onClose, onBooked }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  useEffect(() => {
+    api('GET', '/api/health').then((health) => setSigns(health.signLanguage || null)).catch(() => {});
+  }, []);
+
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -140,7 +145,7 @@ function NewVisitDrawer({ token, onClose, onBooked }) {
       const res = await api('POST', '/api/visits', {
         token,
         body: { patientName: form.patientName, doctorName: form.doctorName, reason: form.reason, patientLanguage: form.patientLanguage,
-          doctorLanguage: form.doctorLanguage, audioOnly: conn.audioOnly, videoQuality: conn.videoQuality },
+          doctorLanguage: form.doctorLanguage, audioOnly: conn.audioOnly, videoQuality: conn.videoQuality, signLanguage: form.signLanguage },
       });
       writeLocal('tk-doctor', form.doctorName);
       setBooked({ link: res.patientLink, patientName: form.patientName });
@@ -204,6 +209,18 @@ function NewVisitDrawer({ token, onClose, onBooked }) {
                   ))}
                 </div>
               </div>
+              {signs && (
+                <label className="tk-choice" style={{ padding: 12, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={form.signLanguage} onChange={(e) => setForm({ ...form, signLanguage: e.target.checked })} />
+                  <span className="tk-choice-text">
+                    <span className="tk-choice-title">Sign language</span>
+                    <span className="tk-choice-desc">
+                      An avatar signs what is said in English, in {signs === 'bsl' ? 'British Sign Language (BSL)' : 'American Sign Language (ASL)'}.
+                      {signs === 'asl-both' && ' The patient’s own signing becomes captions (beta).'}
+                    </span>
+                  </span>
+                </label>
+              )}
               <div className="tk-row">
                 <label className="tk-field"><span>Patient speaks</span>
                   <select className="tk-input" value={form.patientLanguage} onChange={set('patientLanguage')}>

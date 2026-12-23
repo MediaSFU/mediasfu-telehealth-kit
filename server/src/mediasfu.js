@@ -1,3 +1,4 @@
+import { signAssist } from './signLanguage.js';
 import crypto from 'node:crypto';
 
 /**
@@ -19,7 +20,7 @@ export function roomUserName(personName, role) {
  * Returns only what a client SDK needs to connect: { roomName, secret, link }.
  */
 export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
-  const call = async (payload) => {
+  const call = async (payload, { idempotencyKey } = {}) => {
     if (config.mock) {
       const roomName = payload.action === 'create'
         ? `mock${crypto.randomBytes(6).toString('hex')}`
@@ -32,6 +33,7 @@ export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.apiUserName}:${config.apiKey}`,
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000),
@@ -46,20 +48,22 @@ export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
       throw error;
     }
     if (!body.roomName || !body.secret || !body.link) throw new Error(`MediaSFU ${payload.action} returned an incomplete response.`);
-    return { roomName: body.roomName, secret: body.secret, link: body.link };
+    return { roomName: body.roomName, secret: body.secret, link: body.link, signAssist: body.signAssist || null };
   };
 
   return {
     /** Creates the consult room with the doctor as host. */
-    createConsultRoom({ hostUserName, doctorName, durationMinutes, audioOnly, videoQuality, attachAiConfig }) {
-      const resolution = videoQuality === 'sd' ? 'sd' : 'QnHD';
+    createConsultRoom({ id, hostUserName, doctorName, durationMinutes, audioOnly, videoQuality, attachAiConfig, signLanguage, patientUserName }) {
+      const signs = signLanguage === true ? config.signLanguage : null;
+      // Hands need a sharper picture to be read.
+      const resolution = videoQuality === 'sd' || signs === 'asl-both' ? 'sd' : 'QnHD';
       const payload = {
         action: 'create',
         userName: hostUserName,
         displayName: doctorName,
         duration: durationMinutes,
-        // Doctor, patient, and one caregiver or interpreter.
-        capacity: 3,
+        // Doctor, patient, and one caregiver or interpreter. The signing avatar takes a place of its own.
+        capacity: signs ? 4 : 3,
         eventType: 'conference',
         // Explicit false overrides account defaults when recording/AI-note consent was declined.
         enableAiNotes: false,
@@ -74,6 +78,8 @@ export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
         },
         region: config.region,
       };
+      // required: false opens the room even when the avatar cannot come; the answer then says why.
+      if (signs) payload.signAssist = { ...signAssist(signs, patientUserName), required: false };
       if (attachAiConfig && config.scribeConfig) {
         payload.supportTranslation = true;
         payload.translationConfigNickName = config.scribeConfig;
@@ -84,7 +90,8 @@ export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
         payload.webhookUrl = config.webhookUrl;
         payload.webhookSecret = config.webhookSecret;
       }
-      return call(payload);
+      // One key per visit: a retry gives the same room, and two visits booked in the same minute never share one.
+      return call(payload, { idempotencyKey: id ? `visit-${id}` : undefined });
     },
 
     joinConsultRoom({ roomName, userName, displayName }) {

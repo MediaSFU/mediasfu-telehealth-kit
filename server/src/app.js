@@ -6,6 +6,7 @@ import express from 'express';
 import { signToken, verifyToken, verifyWebhookSignature, constantTimeEquals } from './tokens.js';
 import { validateVisitNote, emptyVisitNote, extractVisitNote } from './scribe.js';
 import { roomUserName } from './mediasfu.js';
+import { signLanguageProblem } from './signLanguage.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const consentTemplate = JSON.parse(fs.readFileSync(path.join(here, '..', 'consent', 'consent-v1.json'), 'utf8'));
@@ -180,7 +181,7 @@ export function createApp({ config, store, mediasfu, now = () => new Date() }) {
     return { ...rest, aiDraft: aiDraftStatus, roomName: room?.roomName || null, queuePosition: queuePosition(visit) };
   };
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true, mock: config.mock, region: config.region, clinicName: config.clinicName }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true, mock: config.mock, region: config.region, clinicName: config.clinicName, signLanguage: config.signLanguage || null }));
 
   app.get('/api/consent-template', (_req, res) => res.json(consentTemplate));
 
@@ -214,6 +215,7 @@ export function createApp({ config, store, mediasfu, now = () => new Date() }) {
       doctorLanguage: text(req.body?.doctorLanguage, 24) || 'en',
       audioOnly: req.body?.audioOnly === true,
       videoQuality: req.body?.videoQuality === 'sd' ? 'sd' : 'qnhd',
+      signLanguage: Boolean(config.signLanguage) && req.body?.signLanguage === true,
       durationMinutes: Math.min(Math.max(Number(req.body?.durationMinutes) || 30, 10), 120),
       status: 'booked',
       createdAt: now().toISOString(),
@@ -299,9 +301,13 @@ export function createApp({ config, store, mediasfu, now = () => new Date() }) {
         const created = await mediasfu.createConsultRoom({
           ...visit,
           hostUserName: visit.roomUserNames.doctor,
+          patientUserName: visit.roomUserNames.patient,
           attachAiConfig: Boolean(config.scribeConfig) && visit.consent?.recording === true,
         });
         visit.room = { roomName: created.roomName, link: created.link, hostSecret: created.secret, createdAt: now().toISOString() };
+        visit.signLanguageNotice = visit.signLanguage && created.signAssist?.state === 'refused'
+          ? signLanguageProblem(created.signAssist.reason) || 'The signing avatar could not join this visit.'
+          : '';
         visit.status = 'in_consult';
         visit.admittedAt = now().toISOString();
         store.saveVisit(visit);
@@ -315,6 +321,7 @@ export function createApp({ config, store, mediasfu, now = () => new Date() }) {
         displayName: visit.doctorName,
         recordingConsent: visit.consent?.recording === true,
         audioOnly: visit.audioOnly === true,
+        signLanguageNotice: visit.signLanguageNotice || '',
       });
     } catch (error) {
       store.audit({ visitId: visit.id, actor: req.claims.staffName, action: 'room.create_failed', reason: error.message });

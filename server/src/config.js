@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { signLanguageSetting } from './signLanguage.js';
 
 /** Loads KEY=VALUE lines from a .env file into process.env without overriding real env vars. */
 export function loadDotEnv(file = path.resolve(process.cwd(), '.env')) {
@@ -36,9 +37,14 @@ export function readConfig(env = process.env) {
     mock,
   };
 
+  let signLanguage = null;
+  let signLanguageError = '';
+  try { signLanguage = signLanguageSetting(env.SIGN_LANGUAGE); } catch (error) { signLanguageError = error.message; }
+  config.signLanguage = signLanguage;
+
   if (!config.notesEndpoint) config.notesEndpoint = `${config.roomsEndpoint.replace(/\/+$/, '')}/notes`;
 
-  const problems = [];
+  const problems = signLanguageError ? [signLanguageError] : [];
   if (config.signingSecret.length < 32) problems.push('KIT_SIGNING_SECRET must be at least 32 characters.');
   if (config.deskPasscode.length < 8) problems.push('CLINIC_DESK_PASSCODE must be at least 8 characters.');
   if (!REGIONS.has(config.region)) problems.push('MEDIASFU_REGION must be asia, europe, us or general.');

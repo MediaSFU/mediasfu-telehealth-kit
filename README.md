@@ -1,59 +1,43 @@
-# MediaSFU telehealth kit
+# MediaSFU telehealth kit: video visits with a waiting room and AI visit notes
 
-A working consult app you can clone and ship: patients consent, wait and join from a link; doctors admit them, consult on
-any connection and sign an AI-drafted visit note. Built on [MediaSFU](https://mediasfu.com) rooms, recording and AI notes.
+A working clinic app to clone and make your own. Patients agree, wait and join from a link. Doctors admit them, talk on
+any connection, and sign a visit note that AI has drafted.
 
-```
-patient phone / browser                    clinic desk (browser)
-  web app or Flutter app                     web app /desk
-        │  visit link (#t=token)                   │  desk passcode -> token
-        ▼                                          ▼
-  ┌─────────────────────────── kit server (Node) ───────────────────────────┐
-  │ visits · queue · consent records · notes · audit trail (JSON file)       │
-  │ holds the MediaSFU API key; hands out a per-room secret after admission  │
-  └──────────────────────────────┬───────────────────────────────────────────┘
-                                 │ POST /v1/rooms/ (create on admit, join for the patient)
-                                 ▼
-                      MediaSFU rooms, recording, AI notes, translation
-```
+[Live demo](https://mediasfu.com/showcases/telehealth) · [About the kit](https://mediasfu.com/solutions/telehealth) · [Get a free key](https://mediasfu.com/api-keys)
 
-| Folder | What it is |
-|---|---|
-| `server/` | Node + Express. Visits, waiting-room queue, consent records, room proxy, note storage and signing, MediaSFU webhooks. Tests in `server/test/`. |
-| `web/` | React (Vite) on `mediasfu-reactjs`. `/desk` for clinic staff; `/visit/:id#t=…` for patients. |
-| `flutter/` | Flutter patient app on `mediasfu_sdk`: open link → consent → waiting room → consult. |
-| `scribe/` | The AI scribe prompt for MediaSFU AI notes, the visit-note JSON schema, and an example output. |
-| `server/consent/consent-v1.json` | Consent wording (template). |
+![The clinic desk with today's visits and the waiting room](docs/images/clinic-desk.webp)
 
-## How a visit works
+## What you get
 
-1. **Book.** Staff sign in at `/desk`, book a visit and send the patient link (SMS, WhatsApp, email). The token rides in the
-   URL fragment, so web servers and logs never see it.
-2. **Consent.** The patient checks camera and microphone, agrees to the consult and separately chooses whether it may be
-   recorded. The server stores the choice with the consent version, time, and caregiver details if someone answers for them.
-3. **Wait.** The patient sees their place in the queue. They hold no room credentials until the doctor admits them.
-4. **Consult.** The doctor clicks **Admit**: the server creates the MediaSFU room (doctor as host, capacity 3, low-data video,
-   region preference) and the patient's screen joins by itself. A banner shows when recording is on. If the patient declined,
-   the recording control is replaced by a notice, and a `recording.started` webhook would flag the visit on the desk.
-5. **Note.** When the consult ends, MediaSFU finishes the AI notes and sends `notes.completed`; the server fetches the note
-   and fills the draft by itself (no copy-paste). The doctor checks and edits it, or writes the note, and signs it with their
-   registration number. A signed note can no longer be edited.
+- **Clinic desk:** book visits, see who is waiting, admit the next patient, write and sign the note.
+- **Patient link:** consent, camera check, place in the queue, then the visit. In the browser or in the Flutter app.
+- **Consent that counts:** recording and AI notes stay off unless the patient agrees, and every choice is saved.
+- **AI-drafted notes (optional):** the draft arrives by itself after the visit; the doctor edits and signs it.
+- **Sign language for Deaf patients (optional):** an avatar signs what the doctor says, in ASL or BSL.
+- **Your server, your records:** visits, consents and notes are kept by the kit's own small server, which also holds the key.
 
-## Run it locally (no MediaSFU account needed)
+Want the smallest possible start instead? See
+[starter-nextjs-telehealth](https://github.com/MediaSFU/starter-nextjs-telehealth).
+
+## Quick start (no MediaSFU account needed)
+
+You need Node.js 20 or newer.
 
 ```bash
-cd server
+git clone https://github.com/MediaSFU/mediasfu-telehealth-kit.git
+cd mediasfu-telehealth-kit/server
+npm install
 cp .env.example .env
 ```
 
-Set in `server/.env`: `MEDIASFU_MOCK=1`, a 32+ character `KIT_SIGNING_SECRET`, and a `CLINIC_DESK_PASSCODE`. Then:
+Set three values in `server/.env`: `MEDIASFU_MOCK=1`, `KIT_SIGNING_SECRET` (32 characters or more, for example from
+`openssl rand -hex 32`) and `CLINIC_DESK_PASSCODE` (8 characters or more). Then:
 
 ```bash
-npm install
 npm start
 ```
 
-In a second terminal:
+In a second terminal, from the folder `mediasfu-telehealth-kit`:
 
 ```bash
 cd web
@@ -61,17 +45,14 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173/desk, book a visit, open the patient link in another window, consent, then **Admit** from the desk.
-Mock mode issues fake room credentials, so the room area shows a placeholder.
+1. Open <http://localhost:5173/desk>, sign in with your passcode and book a visit.
+2. Open the patient link in another window and agree.
+3. Back at the desk, press **Admit**.
 
-Tests:
+You should see both sides enter the visit. In this mode the video area shows a placeholder; the next section turns on real
+video. The server's tests run with `npm test` in `server/`.
 
-```bash
-cd server
-npm test
-```
-
-## Connect it to MediaSFU
+## Turn on real video
 
 1. Get a sandbox API username and key at [mediasfu.com/api-keys](https://mediasfu.com/api-keys) (free to start). Put
    `MEDIASFU_API_USERNAME` and `MEDIASFU_API_KEY` in `server/.env` and set `MEDIASFU_MOCK=0`.
@@ -107,6 +88,56 @@ npm test
 
 Swap the sandbox key for a production key when you launch.
 
+## How a visit works
+
+1. **Book.** Staff sign in at `/desk`, book a visit and send the patient link (SMS, WhatsApp, email). The token rides in the
+   URL fragment, so web servers and logs never see it.
+2. **Consent.** The patient checks camera and microphone, agrees to the consult and separately chooses whether it may be
+   recorded. The server stores the choice with the consent version, time, and caregiver details if someone answers for them.
+3. **Wait.** The patient sees their place in the queue. They hold no room credentials until the doctor admits them.
+4. **Consult.** The doctor clicks **Admit**: the server creates the MediaSFU room (doctor as host, capacity 3, low-data video,
+   region preference) and the patient's screen joins by itself. A banner shows when recording is on. If the patient declined,
+   the recording control is replaced by a notice, and a `recording.started` webhook would flag the visit on the desk.
+5. **Note.** When the consult ends, MediaSFU finishes the AI notes and sends `notes.completed`; the server fetches the note
+   and fills the draft by itself (no copy-paste). The doctor checks and edits it, or writes the note, and signs it with their
+   registration number. A signed note can no longer be edited.
+
+## How it is built
+
+```text
+patient phone / browser                    clinic desk (browser)
+  web app or Flutter app                     web app /desk
+        │  visit link (#t=token)                   │  desk passcode -> token
+        ▼                                          ▼
+  ┌─────────────────────────── kit server (Node) ───────────────────────────┐
+  │ visits · queue · consent records · notes · audit trail (JSON file)       │
+  │ holds the MediaSFU API key; hands out a per-room secret after admission  │
+  └──────────────────────────────┬───────────────────────────────────────────┘
+                                 │ POST /v1/rooms/ (create on admit, join for the patient)
+                                 ▼
+                      MediaSFU rooms, recording, AI notes, translation
+```
+
+| Folder | What it is |
+|---|---|
+| `server/` | Node + Express. Visits, waiting-room queue, consent records, room proxy, note storage and signing, MediaSFU webhooks. Tests in `server/test/`. |
+| `web/` | React (Vite) on `mediasfu-reactjs`. `/desk` for clinic staff; `/visit/:id#t=…` for patients. |
+| `flutter/` | Flutter patient app on `mediasfu_sdk`: open link → consent → waiting room → consult. |
+| `scribe/` | The AI scribe prompt for MediaSFU AI notes, the visit-note JSON schema, and an example output. |
+| `server/consent/consent-v1.json` | Consent wording (template). |
+
+## Deaf patients
+
+Set `SIGN_LANGUAGE` in `server/.env`, and the booking form gets a **Sign language** box. In those visits a 3D avatar signs what is
+said in English: `asl` for American, `bsl` for British Sign Language. With `asl-both`, the patient's own ASL signing also becomes
+captions for the doctor (beta, one sign at a time).
+
+- The room keeps a free seat beside the avatar. Check what your local rules require for medical visits: a qualified interpreter
+  can join the same room.
+- If the avatar can't come, the visit opens anyway, and the doctor reads why at the top of the room.
+- It needs your account's production key, a paid plan and sign credit, from $0.06 a minute. We turn it on for your account when
+  you ask [support](mailto:support@mediasfu.com). [How it works](https://mediasfu.com/docs/usage/sign-assist/)
+
 ## Before you go live
 
 - [ ] Replace the desk passcode with your own staff sign-in (SSO or your user database) and per-doctor accounts.
@@ -126,7 +157,7 @@ Swap the sandbox key for a production key when you launch.
 
 - Region placement is a preference, not a guarantee (see above).
 - MediaSFU member names must be 2–10 letters or digits. The kit derives one per person per visit (`DrRao469`, `Asha717`) and
-  sends the real name as `displayName`; the SDK's default room UI currently labels people by the member name.
+  sends the real name as `displayName`, which is what people see in the room.
 - The waiting room runs in this server. MediaSFU's built-in in-room waiting room is not used.
 - AI notes arrive about a minute after the consult ends (when the room closes). A note whose JSON block is missing or
   invalid is shown as Markdown for the doctor to read; nothing is filled in from it.
@@ -138,4 +169,9 @@ Swap the sandbox key for a production key when you launch.
 - The recording control is gated in the kit's UI. A determined host could still start recording another way; the webhook flag
   makes that visible.
 
-See https://mediasfu.com/data-residency for where each kind of data is processed and kept.
+## More
+
+[Where data is processed and kept](https://mediasfu.com/data-residency) · [Flutter app](flutter/README.md) ·
+[Kits and starters](https://mediasfu.com/kits) · [MediaSFU docs](https://mediasfu.com/docs/) · [Support](https://mediasfu.com/support)
+
+MIT licensed.

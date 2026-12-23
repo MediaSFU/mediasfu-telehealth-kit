@@ -3,24 +3,32 @@ import { ModernMediasfuGeneric, ModernRecordingModal, ControlButtonsComponent, c
 import 'bootstrap/dist/css/bootstrap.min.css';
 import Icon, { Avatar } from '../ui/Icon.jsx';
 
+const RETRY_AFTER_MS = 4000;
+
 /**
  * Connects with credentials the kit server handed out (room name, per-room secret, media link).
  * Replaces the SDK's pre-join wizard, so nobody types a room ID and no API key reaches the browser.
  */
-function AutoConnect({ parameters, creds }) {
-  const started = useRef(false);
+function AutoConnect({ parameters, creds, tries }) {
+  // The patient is let in the moment the doctor clicks Admit, sometimes a second before the doctor's own page is in the
+  // room. MediaSFU then turns the patient away and the SDK comes back here: wait a little and try again.
+  const [early] = useState(() => tries.current > 0);
+  const latest = useRef(parameters);
+  latest.current = parameters;
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    checkLimitsAndMakeRequest({
-      apiUserName: creds.roomName,
-      apiToken: creds.secret,
-      link: creds.link,
-      userName: creds.userName,
-      parameters,
-    });
-  }, [creds, parameters]);
-  return <div className="tk-connecting"><div className="tk-spinner" /><span>Connecting to the consult room…</span></div>;
+    const timer = setTimeout(() => {
+      tries.current += 1;
+      checkLimitsAndMakeRequest({
+        apiUserName: creds.roomName,
+        apiToken: creds.secret,
+        link: creds.link,
+        userName: creds.userName,
+        parameters: latest.current,
+      });
+    }, early ? RETRY_AFTER_MS : 0);
+    return () => clearTimeout(timer);
+  }, [creds, early, tries]);
+  return <div className="tk-connecting" role="status"><div className="tk-spinner" /><span>{early ? 'Waiting for the other side to come in…' : 'Connecting to the consult room…'}</span></div>;
 }
 
 /** Shown instead of the recording controls when the patient declined recording. */
@@ -63,8 +71,9 @@ export default function ConsultRoom({ creds, title, onLeave }) {
     setRecording((prev) => (prev === next ? prev : next));
   }, []);
 
+  const tries = useRef(0);
   const Prejoin = useMemo(() => function KitPrejoin(props) {
-    return <AutoConnect parameters={props.parameters} creds={creds} />;
+    return <AutoConnect parameters={props.parameters} creds={creds} tries={tries} />;
   }, [creds]);
 
   const uiOverrides = useMemo(() => ({
@@ -108,6 +117,7 @@ export default function ConsultRoom({ creds, title, onLeave }) {
         {title && <span className="tk-room-pill"><Avatar name={title} size={22} tone="dark" /> {title}</span>}
         <RecordingPill state={recording} consent={creds.recordingConsent} />
         {creds.audioOnly && <span className="tk-room-pill" title="Keep your camera off to save data. Tap the microphone to talk."><Icon name="headphones" size={14} /> Audio-only visit</span>}
+        {creds.signLanguageNotice && <span className="tk-room-pill" role="status"><Icon name="alert" size={14} /> {creds.signLanguageNotice}</span>}
         {onLeave && <button type="button" className="tk-btn tk-btn-small tk-room-leave" onClick={onLeave}><Icon name="logout" size={15} /> Leave</button>}
       </div>
       <div className="tk-room-stage" ref={stageRef}>

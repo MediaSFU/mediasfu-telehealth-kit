@@ -25,7 +25,10 @@ class RoomCredentials {
 class _AutoConnect extends StatefulWidget {
   final PreJoinPageOptions options;
   final RoomCredentials creds;
-  const _AutoConnect({required this.options, required this.creds});
+
+  /// How often this visit has tried already. MediaSFU turns the patient away until the doctor's own page is in the room.
+  final ValueNotifier<int> tries;
+  const _AutoConnect({required this.options, required this.creds, required this.tries});
 
   @override
   State<_AutoConnect> createState() => _AutoConnectState();
@@ -35,7 +38,11 @@ class _AutoConnectState extends State<_AutoConnect> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    final early = widget.tries.value > 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (early) await Future<void>.delayed(const Duration(seconds: 4));
+      if (!mounted) return;
+      widget.tries.value += 1;
       checkLimitsAndMakeRequest(
         apiUserName: widget.creds.roomName,
         apiToken: widget.creds.secret,
@@ -73,6 +80,7 @@ class ConsultRoom extends StatefulWidget {
 
 class _ConsultRoomState extends State<ConsultRoom> {
   _Rec _rec = _Rec.off;
+  final _tries = ValueNotifier<int>(0);
   ModernMediasfuGenericOptions? _options;
 
   // The SDK lays out (and places its control bar) from the screen size and reads the container fractions once,
@@ -84,7 +92,7 @@ class _ConsultRoomState extends State<ConsultRoom> {
         heightFraction: (stage.maxHeight / screen.height).clamp(0.1, 1.0),
       ),
       credentials: Credentials(apiUserName: '', apiKey: ''),
-      preJoinPageWidget: ({PreJoinPageOptions? options}) => _AutoConnect(options: options!, creds: widget.creds),
+      preJoinPageWidget: ({PreJoinPageOptions? options}) => _AutoConnect(options: options!, creds: widget.creds, tries: _tries),
       updateSourceParameters: _onParameters,
       uiOverrides: MediasfuUICustomOverrides(
         recordingModal: ComponentOverride<RecordingModalOptions>(
