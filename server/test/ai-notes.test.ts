@@ -5,25 +5,28 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApp } from '../src/app.js';
-import { createStore } from '../src/store.js';
-import { createMediaSFUClient } from '../src/mediasfu.js';
-import { readConfig } from '../src/config.js';
-import { extractVisitNote } from '../src/scribe.js';
+import { createApp } from '../src/app.ts';
+import { createStore } from '../src/store.ts';
+import { createMediaSFUClient } from '../src/mediasfu.ts';
+import { readConfig } from '../src/config.ts';
+import { extractVisitNote } from '../src/scribe.ts';
+import type { RoomNote } from '../src/mediasfu.ts';
+import type { AuditEntry, RoomEvent, Visit } from '../src/types.ts';
+import { callApi, portOf, type CallOptions } from './client.ts';
 
 const scribeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scribe');
 const exampleMarkdown = fs.readFileSync(path.join(scribeDir, 'example-output.md'), 'utf8');
 
 // A stand-in for MediaSFU: POST /v1/rooms/ (create/join) and GET /v1/rooms/notes (the finished AI note).
-const noteRequests = [];
-const notesByRoom = new Map();
+const noteRequests: { auth: string | undefined; roomName: string | null; sessionId: string | null }[] = [];
+const notesByRoom = new Map<string, Partial<RoomNote>>();
 let roomCounter = 0;
 const stub = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
-  const url = new URL(req.url, 'http://stub');
+  const url = new URL(req.url ?? '/', 'http://stub');
   if (req.method === 'GET' && url.pathname === '/v1/rooms/notes') {
     noteRequests.push({ auth: req.headers.authorization, roomName: url.searchParams.get('roomName'), sessionId: url.searchParams.get('sessionId') });
-    const note = notesByRoom.get(url.searchParams.get('roomName'));
+    const note = notesByRoom.get(url.searchParams.get('roomName') ?? '');
     if (!note) { res.statusCode = 404; return res.end(JSON.stringify({ success: false, error: 'AI note not found' })); }
     return res.end(JSON.stringify({ success: true, note }));
   }
@@ -41,16 +44,16 @@ const stub = http.createServer((req, res) => {
   });
 });
 
-let server;
-let base;
-let app;
-let deskToken;
+let server: http.Server;
+let base: string;
+let app: ReturnType<typeof createApp>;
+let deskToken: string;
 const webhookSecret = 'w'.repeat(40);
 const apiKey = 'k'.repeat(64);
 
 before(async () => {
-  await new Promise((r) => stub.listen(0, r));
-  const stubBase = `http://127.0.0.1:${stub.address().port}`;
+  await new Promise<void>((r) => stub.listen(0, r));
+  const stubBase = `http://127.0.0.1:${portOf(stub)}`;
   const { config, problems } = readConfig({
     MEDIASFU_API_USERNAME: 'clinicuser',
     MEDIASFU_API_KEY: apiKey,
@@ -68,23 +71,16 @@ before(async () => {
   app = createApp({ config, store: createStore(null), mediasfu: createMediaSFUClient(config) });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
-  base = `http://127.0.0.1:${server.address().port}`;
+  base = `http://127.0.0.1:${portOf(server)}`;
   deskToken = (await api('POST', '/api/desk/session', { body: { passcode: 'desk-passcode', staffName: 'Front desk' } })).body.token;
 });
 
 after(() => { server?.close(); stub.close(); });
 
-const api = async (method, urlPath, { token, body, headers } = {}) => {
-  const res = await fetch(base + urlPath, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
-    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-  });
-  return { status: res.status, body: await res.json() };
-};
+const api = (method: string, path: string, options?: CallOptions) => callApi(base, method, path, options);
 
 /** Books a visit, consents and admits it; returns { visitId, roomName }. */
-const visitInConsult = async () => {
+const visitInConsult = async (): Promise<{ visitId: string; roomName: string }> => {
   const booked = await api('POST', '/api/visits', { token: deskToken, body: { patientName: 'Asha', doctorName: 'Dr Rao' } });
   const { visit, patientToken } = booked.body;
   const template = await api('GET', '/api/consent-template');
@@ -93,7 +89,7 @@ const visitInConsult = async () => {
   return { visitId: visit.id, roomName: admitted.body.roomName };
 };
 
-const sendWebhook = async (payload, secret = webhookSecret) => {
+const sendWebhook = async (payload: RoomEvent, secret = webhookSecret) => {
   const raw = JSON.stringify(payload);
   const signature = crypto.createHmac('sha256', secret).update(raw).digest('hex');
   const res = await api('POST', '/webhooks/mediasfu', { body: raw, headers: { 'x-webhook-signature': signature, 'x-webhook-event': payload.event } });
@@ -101,7 +97,7 @@ const sendWebhook = async (payload, secret = webhookSecret) => {
   return res;
 };
 
-const notesCompleted = (roomName, sessionId, data = {}) => ({
+const notesCompleted = (roomName: string, sessionId: string, data: RoomEvent['data'] = {}): RoomEvent => ({
   id: `notes.completed:${roomName}:${sessionId}`,
   event: 'notes.completed',
   roomName,
@@ -118,6 +114,7 @@ test('notes.completed loads the AI scribe JSON into the visit as a draft, withou
   assert.equal(res.status, 200);
 
   const fetchCall = noteRequests.find((r) => r.roomName === roomName);
+  assert.ok(fetchCall);
   assert.equal(fetchCall.auth, `Bearer clinicuser:${apiKey}`, 'the note is fetched with the account API key');
   assert.equal(fetchCall.sessionId, 'sess-1');
 
@@ -132,10 +129,10 @@ test('notes.completed loads the AI scribe JSON into the visit as a draft, withou
 
   // The desk list shows the status only, and the audit trail never holds note text.
   const list = await api('GET', '/api/visits', { token: deskToken });
-  const listed = list.body.visits.find((v) => v.id === visitId);
+  const listed = list.body.visits.find((v: Visit) => v.id === visitId);
   assert.deepEqual(Object.keys(listed.aiDraft).sort(), ['receivedAt', 'sessionId', 'status']);
   const audit = await api('GET', `/api/visits/${visitId}/audit`, { token: deskToken });
-  assert.ok(audit.body.entries.some((e) => e.action === 'ai_draft.loaded'));
+  assert.ok(audit.body.entries.some((e: AuditEntry) => e.action === 'ai_draft.loaded'));
   assert.equal(JSON.stringify(audit.body).includes('Paracetamol'), false);
 
   // A retry of the same event is acknowledged without fetching again.
@@ -196,7 +193,7 @@ test('events without an available note, forged events and unknown rooms do not f
   assert.equal(noteRequests.length, before);
 
   const audit = (await api('GET', `/api/visits/${visitId}/audit`, { token: deskToken })).body.entries;
-  assert.ok(audit.some((e) => e.action === 'notes.completed' && e.notesStatus === 'failed'));
+  assert.ok(audit.some((e: AuditEntry) => e.action === 'notes.completed' && e.notesStatus === 'failed'));
 });
 
 test('the desk can fetch the AI draft by hand when no webhook arrives', async () => {
@@ -208,7 +205,7 @@ test('the desk can fetch the AI draft by hand when no webhook arrives', async ()
   notesByRoom.set(roomName, { roomName, sessionId: 'sess-6', notesMarkdown: exampleMarkdown });
   const loaded = await api('POST', `/api/visits/${visitId}/ai-draft/fetch`, { token: deskToken });
   assert.equal(loaded.body.status, 'loaded');
-  assert.equal(noteRequests.at(-1).sessionId, null, 'a manual fetch asks for the latest note of the room');
+  assert.equal(noteRequests.at(-1)?.sessionId, null, 'a manual fetch asks for the latest note of the room');
   assert.equal((await api('GET', `/api/visits/${visitId}/note`, { token: deskToken })).body.summary.assessment, 'Likely viral fever.');
 
   // A webhook for the same session after a manual fetch does not fetch again.
@@ -222,7 +219,7 @@ test('extractVisitNote takes the last json block and always returns a draft', ()
   const text = `Example: \`\`\`json\n{"not":"this"}\n\`\`\`\n\n${signedJson}`;
   const { note, errors } = extractVisitNote(text);
   assert.deepEqual(errors, []);
-  assert.deepEqual(note.review, { status: 'draft' }, 'the model can never sign a note');
+  assert.deepEqual(note?.review, { status: 'draft' }, 'the model can never sign a note');
   assert.equal(extractVisitNote('no json here').note, null);
   assert.equal(extractVisitNote('').note, null);
 });
@@ -240,9 +237,8 @@ test('the note client refuses a different room or session without importing its 
     { roomName: 'myroom', sessionId: 'other-session' },
     { roomName: 'myroom' },
   ]) {
-    const client = createMediaSFUClient(clientConfig, async () => ({
-      ok: true, status: 200, json: async () => ({ success: true, note: { ...note, notesMarkdown: exampleMarkdown } }),
-    }));
+    const client = createMediaSFUClient(clientConfig, async () =>
+      Response.json({ success: true, note: { ...note, notesMarkdown: exampleMarkdown } }));
     await assert.rejects(client.fetchRoomNote({ roomName: 'myroom', sessionId: 'expected' }), /identity/i);
   }
 });

@@ -1,7 +1,7 @@
-import { loadDotEnv, readConfig } from './config.js';
-import { createStore } from './store.js';
-import { createMediaSFUClient } from './mediasfu.js';
-import { createApp } from './app.js';
+import { loadDotEnv, readConfig } from './config.ts';
+import { createStore } from './store.ts';
+import { createMediaSFUClient } from './mediasfu.ts';
+import { createApp } from './app.ts';
 
 loadDotEnv();
 const { config, problems } = readConfig();

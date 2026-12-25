@@ -4,23 +4,35 @@
 //   asl        the avatar signs in American Sign Language
 //   bsl        the avatar signs in British Sign Language
 //   asl-both   as asl, and the patient's own ASL signing becomes captions (beta, one sign at a time)
-const CHOICES = ['asl', 'bsl', 'asl-both'];
+const CHOICES = ['asl', 'bsl', 'asl-both'] as const;
+export type SignLanguage = (typeof CHOICES)[number];
 
-export function signLanguageSetting(value = '') {
-  const choice = value.trim().toLowerCase();
-  if (!choice) return null;
-  if (!CHOICES.includes(choice)) throw new Error(`SIGN_LANGUAGE must be ${CHOICES.join(', ')} or empty.`);
+/** MediaSFU's names: `ase` is American Sign Language, `bfi` is British Sign Language. */
+export interface SignAssist {
+  signLanguage: 'ase' | 'bfi';
+  /** Room names of the people whose signing becomes captions. */
+  signers: string[];
+  avatar: boolean;
+  /** `false`: open the room even when the avatar cannot come. */
+  required?: boolean;
+}
+
+export function signLanguageSetting(value = ''): SignLanguage | null {
+  const wanted = value.trim().toLowerCase();
+  if (!wanted) return null;
+  const choice = CHOICES.find((known) => known === wanted);
+  if (!choice) throw new Error(`SIGN_LANGUAGE must be ${CHOICES.join(', ')} or empty.`);
   return choice;
 }
 
 /** The signAssist field for the room request. */
-export function signAssist(choice, signer) {
+export function signAssist(choice: SignLanguage, signer?: string): SignAssist {
   if (choice === 'bsl') return { signLanguage: 'bfi', signers: [], avatar: true };
-  return { signLanguage: 'ase', signers: choice === 'asl-both' ? [signer] : [], avatar: true };
+  return { signLanguage: 'ase', signers: choice === 'asl-both' && signer ? [signer] : [], avatar: true };
 }
 
 /** Why MediaSFU refused the avatar, in plain words. Null when the refusal is about something else. */
-export function signLanguageProblem(code) {
+export function signLanguageProblem(code: string | null | undefined): string | null {
   switch (code) {
     case 'SIGN_ASSIST_NOT_ENABLED':
       return 'Sign language is not turned on for your MediaSFU account yet. Ask support@mediasfu.com to turn it on.';

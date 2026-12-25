@@ -2,18 +2,26 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
-import { createApp } from '../src/app.js';
-import { createStore } from '../src/store.js';
-import { createMediaSFUClient } from '../src/mediasfu.js';
-import { readConfig } from '../src/config.js';
+import { createApp } from '../src/app.ts';
+import { createStore } from '../src/store.ts';
+import { createMediaSFUClient } from '../src/mediasfu.ts';
+import { readConfig } from '../src/config.ts';
+import type { CreateRoomRequest, JoinRoomRequest } from '../src/mediasfu.ts';
+import type { AuditEntry, Visit } from '../src/types.ts';
+import { callApi, portOf, type CallOptions } from './client.ts';
 
 // A stand-in for POST /v1/rooms/ that records what the kit sends.
-const mediasfuCalls = [];
+const mediasfuCalls: { auth: string | undefined; payload: CreateRoomRequest | JoinRoomRequest }[] = [];
+const sentPayload = <Action extends 'create' | 'join'>(action: Action) => {
+  const call = mediasfuCalls.find((c) => c.payload.action === action);
+  assert.ok(call, `no ${action} call`);
+  return { auth: call.auth, payload: call.payload as Extract<typeof call.payload, { action: Action }> };
+};
 const stub = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
-    const payload = JSON.parse(body);
+    const payload: CreateRoomRequest | JoinRoomRequest = JSON.parse(body);
     mediasfuCalls.push({ auth: req.headers.authorization, payload });
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({
@@ -27,12 +35,12 @@ const stub = http.createServer((req, res) => {
   });
 });
 
-let server;
-let base;
+let server: http.Server;
+let base: string;
 const webhookSecret = 'w'.repeat(40);
 
 before(async () => {
-  await new Promise((r) => stub.listen(0, r));
+  await new Promise<void>((r) => stub.listen(0, r));
   const { config, problems } = readConfig({
     MEDIASFU_API_USERNAME: 'clinicuser',
     MEDIASFU_API_KEY: 'k'.repeat(64),
@@ -44,23 +52,16 @@ before(async () => {
     MEDIASFU_SCRIBE_CONFIG: 'telehealth-scribe',
   });
   assert.deepEqual(problems, []);
-  config.roomsEndpoint = `http://127.0.0.1:${stub.address().port}/v1/rooms/`;
+  config.roomsEndpoint = `http://127.0.0.1:${portOf(stub)}/v1/rooms/`;
   const app = createApp({ config, store: createStore(null), mediasfu: createMediaSFUClient(config) });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
-  base = `http://127.0.0.1:${server.address().port}`;
+  base = `http://127.0.0.1:${portOf(server)}`;
 });
 
 after(() => { server?.close(); stub.close(); });
 
-const api = async (method, path, { token, body, headers } = {}) => {
-  const res = await fetch(base + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
-    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-  });
-  return { status: res.status, body: await res.json() };
-};
+const api = (method: string, path: string, options?: CallOptions) => callApi(base, method, path, options);
 
 test('full visit: book, consent, wait, admit, join, note, sign', async () => {
   const wrong = await api('POST', '/api/desk/session', { body: { passcode: 'nope' } });
@@ -97,7 +98,7 @@ test('full visit: book, consent, wait, admit, join, note, sign', async () => {
   assert.equal(admitted.body.roomName, 'pmstubroom01');
   assert.equal(admitted.body.recordingConsent, false);
 
-  const create = mediasfuCalls.find((c) => c.payload.action === 'create');
+  const create = sentPayload('create');
   assert.equal(create.auth, `Bearer clinicuser:${'k'.repeat(64)}`);
   assert.equal(create.payload.region, 'asia');
   assert.equal(create.payload.capacity, 3);
@@ -111,7 +112,7 @@ test('full visit: book, consent, wait, admit, join, note, sign', async () => {
   assert.equal(joined.body.roomName, 'pmstubroom01');
   // MediaSFU member names: 2-10 letters/digits starting with a letter; the person's name travels as displayName.
   const validMember = /^[A-Za-z][A-Za-z0-9]{1,9}$/;
-  const join = mediasfuCalls.find((c) => c.payload.action === 'join').payload;
+  const join = sentPayload('join').payload;
   assert.match(create.payload.userName, validMember);
   assert.equal(create.payload.displayName, 'Dr Rao');
   assert.match(join.userName, validMember);
@@ -148,7 +149,7 @@ test('full visit: book, consent, wait, admit, join, note, sign', async () => {
   assert.deepEqual(flagged.body.flags, ['recording_without_consent']);
 
   const audit = await api('GET', `/api/visits/${visit.id}/audit`, { token: deskToken });
-  const actions = audit.body.entries.map((e) => e.action);
+  const actions = audit.body.entries.map((e: AuditEntry) => e.action);
   assert.deepEqual(actions.slice(0, 4), ['visit.booked', 'consent.recorded', 'patient.admitted', 'room.joined']);
   assert.equal(JSON.stringify(audit.body).includes(admitted.body.secret), false, 'audit never holds room secrets');
 });
@@ -156,6 +157,19 @@ test('full visit: book, consent, wait, admit, join, note, sign', async () => {
 test('config refuses weak or missing settings', () => {
   const { problems } = readConfig({ KIT_SIGNING_SECRET: 'short', CLINIC_DESK_PASSCODE: '1', MEDIASFU_REGION: 'mars' });
   assert.equal(problems.length, 4);
+});
+
+test('a room is found by its name only; an event without one never lands on a visit that has no room yet', () => {
+  const store = createStore(null);
+  const visit: Visit = { id: 'v1', patientName: 'Asha', doctorName: 'Dr Rao', reason: '', patientLanguage: 'en', doctorLanguage: 'en',
+    audioOnly: false, videoQuality: 'qnhd', durationMinutes: 30, status: 'booked', createdAt: '2026-10-13T10:00:00.000Z', createdBy: 'Desk',
+    waitingSince: null, consent: null, room: null, note: null, flags: [] };
+  store.saveVisit(visit);
+  assert.equal(store.findVisitByRoom(undefined), null);
+  assert.equal(store.findVisitByRoom(''), null);
+  store.saveVisit({ ...visit, room: { roomName: 'pmroom01', link: '', hostSecret: '', createdAt: visit.createdAt } });
+  assert.equal(store.findVisitByRoom('pmroom01')?.id, 'v1');
+  assert.equal(store.findVisitByRoom('pmother01'), null);
 });
 
 test('a forged or expired patient token is refused', async () => {

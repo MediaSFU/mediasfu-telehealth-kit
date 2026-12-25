@@ -1,27 +1,48 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { signLanguageSetting } from './signLanguage.js';
+import { signLanguageSetting, type SignLanguage } from './signLanguage.ts';
+
+export interface Config {
+  port: number;
+  apiUserName: string;
+  apiKey: string;
+  roomsEndpoint: string;
+  /** Where finished AI notes are fetched (GET, same API key). Defaults to <rooms endpoint>/notes. */
+  notesEndpoint: string;
+  region: string;
+  scribeConfig: string;
+  webhookUrl: string;
+  webhookSecret: string;
+  signingSecret: string;
+  deskPasscode: string;
+  clinicName: string;
+  publicAppUrl: string;
+  /** Extra browser origins allowed to call the API (e.g. a Flutter web build). Mobile apps need none. */
+  extraOrigins: string[];
+  dataFile: string;
+  mock: boolean;
+  signLanguage: SignLanguage | null;
+}
 
 /** Loads KEY=VALUE lines from a .env file into process.env without overriding real env vars. */
 export function loadDotEnv(file = path.resolve(process.cwd(), '.env')) {
   if (!fs.existsSync(file)) return;
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-    if (!match || process.env[match[1]] !== undefined) continue;
-    process.env[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2');
+    const [, name, value] = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/) ?? [];
+    if (name === undefined || value === undefined || process.env[name] !== undefined) continue;
+    process.env[name] = value.replace(/^(['"])(.*)\1$/, '$2');
   }
 }
 
 const REGIONS = new Set(['asia', 'europe', 'us', 'general']);
 
-export function readConfig(env = process.env) {
+export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Config; problems: string[] } {
   const mock = env.MEDIASFU_MOCK === '1';
-  const config = {
+  const config: Config = {
     port: Number(env.PORT || 8787),
     apiUserName: (env.MEDIASFU_API_USERNAME || '').trim(),
     apiKey: (env.MEDIASFU_API_KEY || '').trim(),
     roomsEndpoint: (env.MEDIASFU_ROOMS_ENDPOINT || 'https://mediasfu.com/v1/rooms/').trim(),
-    // Where finished AI notes are fetched (GET, same API key). Defaults to <rooms endpoint>/notes.
     notesEndpoint: (env.MEDIASFU_NOTES_ENDPOINT || '').trim(),
     region: (env.MEDIASFU_REGION || 'asia').trim().toLowerCase(),
     scribeConfig: (env.MEDIASFU_SCRIBE_CONFIG || '').trim(),
@@ -31,20 +52,21 @@ export function readConfig(env = process.env) {
     deskPasscode: (env.CLINIC_DESK_PASSCODE || '').trim(),
     clinicName: (env.CLINIC_NAME || 'Example Clinic').trim(),
     publicAppUrl: (env.PUBLIC_APP_URL || 'http://localhost:5173').replace(/\/+$/, ''),
-    // Extra browser origins allowed to call the API (e.g. a Flutter web build). Mobile apps need none.
     extraOrigins: (env.KIT_EXTRA_ORIGINS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean),
     dataFile: path.resolve(env.DATA_FILE || './data/visits.json'),
     mock,
+    signLanguage: null,
   };
 
-  let signLanguage = null;
-  let signLanguageError = '';
-  try { signLanguage = signLanguageSetting(env.SIGN_LANGUAGE); } catch (error) { signLanguageError = error.message; }
-  config.signLanguage = signLanguage;
+  const problems: string[] = [];
+  try {
+    config.signLanguage = signLanguageSetting(env.SIGN_LANGUAGE);
+  } catch (error) {
+    problems.push(error instanceof Error ? error.message : String(error));
+  }
 
   if (!config.notesEndpoint) config.notesEndpoint = `${config.roomsEndpoint.replace(/\/+$/, '')}/notes`;
 
-  const problems = signLanguageError ? [signLanguageError] : [];
   if (config.signingSecret.length < 32) problems.push('KIT_SIGNING_SECRET must be at least 32 characters.');
   if (config.deskPasscode.length < 8) problems.push('CLINIC_DESK_PASSCODE must be at least 8 characters.');
   if (!REGIONS.has(config.region)) problems.push('MEDIASFU_REGION must be asia, europe, us or general.');

@@ -1,6 +1,6 @@
 # Contributing
 
-Before a PR run `npm ci && npm test` in `server/`, `npm ci && npm run build` in `web/`,
+Before a PR run `npm ci && npm test && npm run typecheck` in `server/`, `npm ci && npm run build` in `web/`,
 and `flutter analyze && flutter test` in `flutter/` if you touched the app.
 
 Use made-up sample data only. Never commit `.env`, keys, real patient details,

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateVisitNote, emptyVisitNote } from '../src/scribe.js';
+import { validateVisitNote, emptyVisitNote } from '../src/scribe.ts';
 
 const scribeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scribe');
 
@@ -14,7 +14,7 @@ test('the scribe prompt fits the MediaSFU AI note taker limit (8000 characters)'
 
 test('the example scribe output is a valid draft note', () => {
   const md = fs.readFileSync(path.join(scribeDir, 'example-output.md'), 'utf8');
-  const json = JSON.parse(md.match(/```json\s*([\s\S]*?)```/)[1]);
+  const json = JSON.parse(md.match(/```json\s*([\s\S]*?)```/)?.[1] ?? '');
   assert.deepEqual(validateVisitNote(json), []);
   assert.equal(json.review.status, 'draft');
 });

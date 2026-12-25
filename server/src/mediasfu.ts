@@ -1,14 +1,90 @@
-import { signAssist } from './signLanguage.js';
 import crypto from 'node:crypto';
+import type { Config } from './config.ts';
+import { signAssist, type SignAssist } from './signLanguage.ts';
+import type { Visit } from './types.ts';
+
+type Resolution = 'sd' | 'QnHD';
+
+/** POST /v1/rooms/ with action `create`: the fields this kit uses. */
+export interface CreateRoomRequest {
+  action: 'create';
+  /** 2 to 10 letters or digits, starting with a letter. */
+  userName: string;
+  /** The person's real name, up to 80 characters. */
+  displayName: string;
+  /** Minutes. */
+  duration: number;
+  capacity: number;
+  eventType: 'conference';
+  enableAiNotes: boolean;
+  /** `type` repeats the eventType. */
+  meetingRoomParams: { type: 'conference'; mediaType: 'video'; targetResolution: Resolution; targetResolutionHost: Resolution };
+  region: string;
+  signAssist?: SignAssist;
+  supportTranslation?: boolean;
+  translationConfigNickName?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+}
+
+export interface JoinRoomRequest {
+  action: 'join';
+  meetingID: string;
+  userName: string;
+  displayName: string;
+}
+
+/** What a client SDK needs to connect. */
+export interface RoomAccess {
+  roomName: string;
+  secret: string;
+  link: string;
+  /** Whether the signing avatar comes, when the request asked for one. */
+  signAssist?: { state?: string; reason?: string } | null;
+}
+
+export interface ConsultRoomRequest extends Partial<Pick<Visit, 'id' | 'audioOnly' | 'videoQuality' | 'signLanguage'>> {
+  hostUserName: string;
+  doctorName: string;
+  durationMinutes: number;
+  patientUserName?: string;
+  attachAiConfig?: boolean;
+}
+
+export interface RoomNote {
+  roomName: string;
+  sessionId: string | null;
+  finalizedAt: string | null;
+  transcriptCount: number | null;
+  notesMarkdown: string | null;
+}
+
+export interface MediaSFUClient {
+  createConsultRoom(request: ConsultRoomRequest): Promise<RoomAccess>;
+  joinConsultRoom(request: { roomName: string; userName: string; displayName: string }): Promise<RoomAccess>;
+  fetchRoomNote(request: { roomName: string; sessionId?: string | null }): Promise<RoomNote | null>;
+}
+
+/** MediaSFU answered, but not with what was asked for. */
+export class MediaSFUError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+type RoomAnswer = Partial<RoomAccess> & { success?: boolean; error?: unknown; reason?: string; message?: string };
+type NoteAnswer = { success?: boolean; error?: unknown; note?: Partial<RoomNote> };
 
 /**
  * MediaSFU room member names must be 2-10 letters or digits, starting with a letter. People's names travel separately
  * as `displayName` (up to 80 characters). One name per person per visit, so a rejoin replaces the old connection.
  */
-export function roomUserName(personName, role) {
+export function roomUserName(personName: string, role: 'doctor' | 'patient'): string {
   // The SDK's default room UI shows this name, so keep it readable: "DrRao123" for doctors, "Asha784" for patients.
   const words = String(personName || '').normalize('NFKD').replace(/^\s*dr\.?\s+/i, '').trim().split(/\s+/);
-  const clean = (s) => s.replace(/[^A-Za-z0-9]/g, '');
+  const clean = (s: string) => s.replace(/[^A-Za-z0-9]/g, '');
   const digits = crypto.randomInt(100, 1000);
   if (role === 'doctor') return `Dr${clean(words[words.length - 1] || '').slice(0, 5)}${digits}`;
   const first = clean(words[0] || '').slice(0, 7);
@@ -19,8 +95,8 @@ export function roomUserName(personName, role) {
  * Talks to the MediaSFU rooms API (POST /v1/rooms/) with the clinic's API key.
  * Returns only what a client SDK needs to connect: { roomName, secret, link }.
  */
-export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
-  const call = async (payload, { idempotencyKey } = {}) => {
+export function createMediaSFUClient(config: Config, fetchImpl: typeof fetch = globalThis.fetch): MediaSFUClient {
+  const call = async (payload: CreateRoomRequest | JoinRoomRequest, { idempotencyKey }: { idempotencyKey?: string } = {}): Promise<RoomAccess> => {
     if (config.mock) {
       const roomName = payload.action === 'create'
         ? `mock${crypto.randomBytes(6).toString('hex')}`
@@ -39,13 +115,11 @@ export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
       signal: AbortSignal.timeout(15000),
     });
     const text = await response.text();
-    let body = null;
+    let body: RoomAnswer | null = null;
     try { body = text ? JSON.parse(text) : null; } catch { body = null; }
     if (!response.ok || !body || body.success === false || typeof body.error === 'string') {
       const reason = body?.error || body?.reason || body?.message || `HTTP ${response.status}`;
-      const error = new Error(`MediaSFU ${payload.action} failed: ${reason}`);
-      error.status = response.status;
-      throw error;
+      throw new MediaSFUError(`MediaSFU ${payload.action} failed: ${reason}`, response.status);
     }
     if (!body.roomName || !body.secret || !body.link) throw new Error(`MediaSFU ${payload.action} returned an incomplete response.`);
     return { roomName: body.roomName, secret: body.secret, link: body.link, signAssist: body.signAssist || null };
@@ -56,8 +130,8 @@ export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
     createConsultRoom({ id, hostUserName, doctorName, durationMinutes, audioOnly, videoQuality, attachAiConfig, signLanguage, patientUserName }) {
       const signs = signLanguage === true ? config.signLanguage : null;
       // Hands need a sharper picture to be read.
-      const resolution = videoQuality === 'sd' || signs === 'asl-both' ? 'sd' : 'QnHD';
-      const payload = {
+      const resolution: Resolution = videoQuality === 'sd' || signs === 'asl-both' ? 'sd' : 'QnHD';
+      const payload: CreateRoomRequest = {
         action: 'create',
         userName: hostUserName,
         displayName: doctorName,
@@ -113,12 +187,11 @@ export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
         signal: AbortSignal.timeout(15000),
       });
       if (response.status === 404) return null;
-      let body = null;
-      try { body = await response.json(); } catch { body = null; }
+      let body: NoteAnswer | null = null;
+      try { body = await response.json() as NoteAnswer; } catch { body = null; }
       if (!response.ok || !body || body.success !== true || !body.note) {
-        const error = new Error(`MediaSFU note fetch failed: ${typeof body?.error === 'string' ? body.error : `HTTP ${response.status}`}`);
-        error.status = response.status;
-        throw error;
+        const reason = typeof body?.error === 'string' ? body.error : `HTTP ${response.status}`;
+        throw new MediaSFUError(`MediaSFU note fetch failed: ${reason}`, response.status);
       }
       const { note } = body;
       if (note.roomName !== roomName || (sessionId && note.sessionId !== sessionId)) {
@@ -128,7 +201,8 @@ export function createMediaSFUClient(config, fetchImpl = globalThis.fetch) {
         roomName: note.roomName,
         sessionId: note.sessionId || null,
         finalizedAt: note.finalizedAt || null,
-        transcriptCount: Number.isSafeInteger(note.transcriptCount) && note.transcriptCount >= 0 ? note.transcriptCount : null,
+        transcriptCount: typeof note.transcriptCount === 'number' && Number.isSafeInteger(note.transcriptCount) && note.transcriptCount >= 0
+          ? note.transcriptCount : null,
         notesMarkdown: typeof note.notesMarkdown === 'string' ? note.notesMarkdown : null,
       };
     },

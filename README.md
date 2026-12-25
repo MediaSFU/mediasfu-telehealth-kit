@@ -21,7 +21,8 @@ Want the smallest possible start instead? See
 
 ## Quick start (no MediaSFU account needed)
 
-You need Node.js 20 or newer.
+You need Node.js 22.18 or newer. It runs the server's TypeScript files as they are, so there is nothing to build. An older version
+stops with `Unknown file extension ".ts"`.
 
 ```bash
 git clone https://github.com/MediaSFU/mediasfu-telehealth-kit.git
@@ -50,7 +51,8 @@ npm run dev
 3. Back at the desk, press **Admit**.
 
 You should see both sides enter the visit. In this mode the video area shows a placeholder; the next section turns on real
-video. The server's tests run with `npm test` in `server/`.
+video. The server's tests run with `npm test` in `server/`, and `npm run typecheck`
+checks its types.
 
 ## Turn on real video
 
@@ -120,7 +122,7 @@ patient phone / browser                    clinic desk (browser)
 
 | Folder | What it is |
 |---|---|
-| `server/` | Node + Express. Visits, waiting-room queue, consent records, room proxy, note storage and signing, MediaSFU webhooks. Tests in `server/test/`. |
+| `server/` | Node + Express, in TypeScript. What a visit and a note hold is described in `server/src/types.ts`. Visits, waiting-room queue, consent records, room proxy, note storage and signing, MediaSFU webhooks. Tests in `server/test/`. |
 | `web/` | React (Vite) on `mediasfu-reactjs`. `/desk` for clinic staff; `/visit/:id#t=…` for patients. |
 | `flutter/` | Flutter patient app on `mediasfu_sdk`: open link → consent → waiting room → consult. |
 | `scribe/` | The AI scribe prompt for MediaSFU AI notes, the visit-note JSON schema, and an example output. |
@@ -141,7 +143,7 @@ captions for the doctor (beta, one sign at a time).
 ## Before you go live
 
 - [ ] Replace the desk passcode with your own staff sign-in (SSO or your user database) and per-doctor accounts.
-- [ ] Replace `server/src/store.js` with your database; keep consent records and the audit trail append-only.
+- [ ] Replace `server/src/store.ts` with your database (it has to offer the methods of `Store`); keep consent records and the audit trail append-only.
 - [ ] Serve everything over HTTPS; put the web app and API on one origin (or set `KIT_EXTRA_ORIGINS`).
 - [ ] Have your clinical and legal advisers adapt `consent-v1.json` (wording, languages, minors, caregivers). Bump `version`
       whenever the text changes; the server rejects consent given against an old version.
