@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import Icon from '../ui/Icon.jsx';
-import { extractVisitNote } from '../../../server/src/scribe.js';
+import { extractVisitNote } from '../../../server/src/scribe.ts';
 
 const SUMMARY_FIELDS = [
   ['chiefComplaint', 'Chief complaint'],

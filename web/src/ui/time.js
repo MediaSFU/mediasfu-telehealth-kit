@@ -13,7 +13,7 @@ export function useNow(ms = 15000) {
 export function since(iso, now = Date.now()) {
   if (!iso) return '';
   const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
-  if (minutes < 1) return 'just now';
+  if (minutes < 1) return 'under 1 min';
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   return `${hours} h ${minutes % 60} min`;
