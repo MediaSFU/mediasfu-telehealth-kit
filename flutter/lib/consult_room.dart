@@ -91,7 +91,8 @@ class _ConsultRoomState extends State<ConsultRoom> {
         widthFraction: (stage.maxWidth / screen.width).clamp(0.1, 1.0),
         heightFraction: (stage.maxHeight / screen.height).clamp(0.1, 1.0),
       ),
-      credentials: Credentials(apiUserName: '', apiKey: ''),
+      // Not a key: the SDK opens the room page only when this is filled. The real key stays on the kit server.
+      credentials: Credentials(apiUserName: 'server', apiKey: 'server'),
       preJoinPageWidget: ({PreJoinPageOptions? options}) => _AutoConnect(options: options!, creds: widget.creds, tries: _tries),
       updateSourceParameters: _onParameters,
       uiOverrides: MediasfuUICustomOverrides(
