@@ -10,7 +10,7 @@ export function useNow(ms = 15000) {
   return now;
 }
 
-export function since(iso, now = Date.now()) {
+export function since(iso: string | null | undefined, now = Date.now()) {
   if (!iso) return '';
   const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
   if (minutes < 1) return 'under 1 min';
@@ -19,7 +19,7 @@ export function since(iso, now = Date.now()) {
   return `${hours} h ${minutes % 60} min`;
 }
 
-export function clock(iso, now = Date.now()) {
+export function clock(iso: string | null | undefined, now = Date.now()) {
   if (!iso) return '00:00';
   const total = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
   const h = Math.floor(total / 3600);

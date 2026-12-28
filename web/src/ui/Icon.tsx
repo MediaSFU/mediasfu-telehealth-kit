@@ -1,7 +1,7 @@
-import React from 'react';
 
 // Small stroke icons drawn inline, so the kit needs no icon font and works on slow connections.
-const PATHS = {
+const icons = <Name extends string>(paths: Record<Name, string[]>) => paths;
+const PATHS = icons({
   video: ['M15 10l5-3v10l-5-3', 'M3 7h12v10H3z'],
   mic: ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M5 11a7 7 0 0 0 14 0', 'M12 18v3'],
   check: ['M5 12.5l4.5 4.5L19 7.5'],
@@ -34,11 +34,13 @@ const PATHS = {
   trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13'],
   save: ['M5 4h11l3 3v13H5z', 'M8 4v5h7V4', 'M8 20v-6h8v6'],
   pen: ['M4 20l1-5L16 4l4 4L9 19z', 'M14 6l4 4'],
-};
+});
+export type IconName = keyof typeof PATHS;
 
-export default function Icon({ name, size = 18, strokeWidth = 1.8, className = '', label }) {
+interface IconProps { name: IconName; size?: number; strokeWidth?: number; className?: string; label?: string }
+
+export default function Icon({ name, size = 18, strokeWidth = 1.8, className = '', label }: IconProps) {
   const paths = PATHS[name];
-  if (!paths) return null;
   return (
     <svg
       className={`tk-icon ${className}`}
@@ -61,7 +63,7 @@ export default function Icon({ name, size = 18, strokeWidth = 1.8, className = '
 }
 
 /** Initials in a tinted circle: a stand-in for a photo that never fails to load. */
-export function Avatar({ name = '', size = 40, tone = 'accent' }) {
+export function Avatar({ name = '', size = 40, tone = 'accent' }: { name?: string; size?: number; tone?: 'accent' | 'warm' | 'neutral' | 'dark' }) {
   const initials = name.replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
   return (
     <span className={`tk-avatar tk-avatar-${tone}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }} aria-hidden="true">

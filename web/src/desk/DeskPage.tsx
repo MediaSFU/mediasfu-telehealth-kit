@@ -1,21 +1,23 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { api } from '../api.js';
-import LazyConsultRoom from '../room/LazyConsultRoom.jsx';
-import NoteEditor from './NoteEditor.jsx';
-import Shell, { Logo } from '../ui/Shell.jsx';
-import Icon, { Avatar } from '../ui/Icon.jsx';
-import { clock, since, useNow } from '../ui/time.js';
+import { useCallback, useEffect, useState } from 'react';
+import type { ChangeEvent, FormEvent, ReactNode } from 'react';
+import { api, ApiError, messageOf } from '../api.ts';
+import LazyConsultRoom from '../room/LazyConsultRoom.tsx';
+import NoteEditor from './NoteEditor.tsx';
+import type { Consent, DeskVisit, Health, RoomCreds } from '../types.ts';
+import Shell, { Logo } from '../ui/Shell.tsx';
+import Icon, { Avatar } from '../ui/Icon.tsx';
+import { clock, since, useNow } from '../ui/time.ts';
 
 const readToken = () => { try { return sessionStorage.getItem('tk-desk'); } catch { return null; } };
-const readLocal = (key, fallback = '') => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } };
-const writeLocal = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
+const readLocal = (key: string, fallback = '') => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } };
+const writeLocal = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
 
 // The desk token's payload carries the staff name; reading it here is for display only (the server verifies the token).
-const staffFromToken = (token) => {
-  try { return JSON.parse(atob(token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))).staffName || ''; } catch { return ''; }
+const staffFromToken = (token: string): string => {
+  try { return (JSON.parse(atob((token.split('.')[0] ?? '').replace(/-/g, '+').replace(/_/g, '/'))) as { staffName?: string }).staffName || ''; } catch { return ''; }
 };
 
-const LANGUAGES = [
+const LANGUAGES: [code: string, name: string][] = [
   ['en', 'English'], ['hi', 'Hindi'], ['bn', 'Bengali'], ['ta', 'Tamil'], ['te', 'Telugu'], ['mr', 'Marathi'], ['kn', 'Kannada'],
   ['ml', 'Malayalam'], ['gu', 'Gujarati'], ['ur', 'Urdu'], ['ar', 'Arabic'], ['es', 'Spanish'], ['fr', 'French'], ['pt', 'Portuguese'],
   ['sw', 'Swahili'], ['yo', 'Yoruba'], ['tw', 'Twi'], ['de', 'German'],
@@ -28,27 +30,27 @@ const CONNECTION = [
 
 function useClinicName() {
   const [name, setName] = useState('');
-  useEffect(() => { api('GET', '/api/health').then((h) => setName(h.clinicName || '')).catch(() => {}); }, []);
+  useEffect(() => { api<Health>('GET', '/api/health').then((h) => setName(h.clinicName || '')).catch(() => {}); }, []);
   return name;
 }
 
-function SignIn({ clinicName, onSignedIn }) {
+function SignIn({ clinicName, onSignedIn }: { clinicName: string; onSignedIn: (token: string) => void }) {
   const [passcode, setPasscode] = useState('');
   const [staffName, setStaffName] = useState(() => readLocal('tk-staff'));
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const submit = async (e) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     try {
-      const { token } = await api('POST', '/api/desk/session', { body: { passcode, staffName } });
+      const { token } = await api<{ token: string }>('POST', '/api/desk/session', { body: { passcode, staffName } });
       try { sessionStorage.setItem('tk-desk', token); } catch { /* private mode */ }
       writeLocal('tk-staff', staffName);
       onSignedIn(token);
     } catch (err) {
-      setError(err.message);
+      setError(messageOf(err));
       setBusy(false);
     }
   };
@@ -94,7 +96,9 @@ function SignIn({ clinicName, onSignedIn }) {
   );
 }
 
-function ShareLink({ link, patientName }) {
+interface Booked { link: string; patientName: string }
+
+function ShareLink({ link, patientName }: Booked) {
   const [copied, setCopied] = useState(false);
   const message = `Hello ${patientName}, here is the link for your video visit: ${link}`;
   const copy = async () => {
@@ -117,41 +121,41 @@ function ShareLink({ link, patientName }) {
   );
 }
 
-function NewVisitDrawer({ token, onClose, onBooked }) {
+function NewVisitDrawer({ token, onClose, onBooked }: { token: string; onClose: () => void; onBooked: () => void }) {
   const blank = () => ({ patientName: '', doctorName: readLocal('tk-doctor'), reason: '', patientLanguage: 'en', doctorLanguage: 'en', connection: 'qnhd', signLanguage: false });
   const [form, setForm] = useState(blank);
-  const [signs, setSigns] = useState(null); // what the server offers: asl, bsl, asl-both or nothing
-  const [booked, setBooked] = useState(null);
+  const [signs, setSigns] = useState<Health['signLanguage']>(null); // what the server offers: asl, bsl, asl-both or nothing
+  const [booked, setBooked] = useState<Booked | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
+  const set = (key: keyof typeof form) => (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm({ ...form, [key]: e.target.value });
 
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
   useEffect(() => {
-    api('GET', '/api/health').then((health) => setSigns(health.signLanguage || null)).catch(() => {});
+    api<Health>('GET', '/api/health').then((health) => setSigns(health.signLanguage || null)).catch(() => {});
   }, []);
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
-    const conn = CONNECTION.find((c) => c.id === form.connection);
+    const { audioOnly, videoQuality } = CONNECTION.find((c) => c.id === form.connection) ?? CONNECTION[0]!;
     try {
-      const res = await api('POST', '/api/visits', {
+      const res = await api<{ patientLink: string }>('POST', '/api/visits', {
         token,
         body: { patientName: form.patientName, doctorName: form.doctorName, reason: form.reason, patientLanguage: form.patientLanguage,
-          doctorLanguage: form.doctorLanguage, audioOnly: conn.audioOnly, videoQuality: conn.videoQuality, signLanguage: form.signLanguage },
+          doctorLanguage: form.doctorLanguage, audioOnly, videoQuality, signLanguage: form.signLanguage },
       });
       writeLocal('tk-doctor', form.doctorName);
       setBooked({ link: res.patientLink, patientName: form.patientName });
       onBooked();
     } catch (err) {
-      setError(err.message);
+      setError(messageOf(err));
     } finally {
       setBusy(false);
     }
@@ -247,16 +251,16 @@ function NewVisitDrawer({ token, onClose, onBooked }) {
 }
 
 // The server records the patient as the consent giver when nobody answered for them; show a helper only otherwise.
-const helperName = (visit) => (visit.consent?.relationship && visit.consent.relationship !== 'self' ? visit.consent.givenBy : '');
+const helperName = (visit: DeskVisit) => (visit.consent?.relationship && visit.consent.relationship !== 'self' ? visit.consent.givenBy : '');
 
-function ConsentChip({ consent }) {
+function ConsentChip({ consent }: { consent: Pick<Consent, 'recording'> | null }) {
   if (!consent) return null;
   return consent.recording
     ? <span className="tk-chip tk-chip-ok"><Icon name="record" size={12} strokeWidth={3} /> Recording allowed</span>
     : <span className="tk-chip tk-chip-neutral"><Icon name="lock" size={12} strokeWidth={2.2} /> No recording</span>;
 }
 
-function VisitRow({ visit, now, onAdmit, busy }) {
+function VisitRow({ visit, now, onAdmit, busy }: { visit: DeskVisit; now: number; onAdmit: (visit: DeskVisit) => void; busy: boolean }) {
   const waiting = visit.status === 'waiting';
   const live = visit.status === 'in_consult';
   return (
@@ -291,7 +295,7 @@ function VisitRow({ visit, now, onAdmit, busy }) {
   );
 }
 
-function Group({ title, count, live, children, empty }) {
+function Group({ title, count, live, children, empty }: { title: string; count: number; live?: boolean; children: ReactNode; empty?: string }) {
   return (
     <section className="tk-group">
       <div className="tk-group-head"><h2>{title}</h2><span className={`tk-count ${live && count ? 'tk-count-live' : ''}`}>{count}</span></div>
@@ -300,7 +304,9 @@ function Group({ title, count, live, children, empty }) {
   );
 }
 
-function Consult({ active, token, onBack, onEnd }) {
+interface ActiveVisit { visit: DeskVisit; creds: RoomCreds; startedAt: string }
+
+function Consult({ active, token, onBack, onEnd }: { active: ActiveVisit; token: string; onBack: () => void; onEnd: () => void }) {
   const now = useNow(1000);
   const [confirming, setConfirming] = useState(false);
   const { visit, creds, startedAt } = active;
@@ -319,7 +325,7 @@ function Consult({ active, token, onBack, onEnd }) {
           </div>
           <div className="tk-actions">
             <ConsentChip consent={{ recording: creds.recordingConsent }} />
-            {helperName(visit) && <span className="tk-chip tk-chip-neutral"><Icon name="users" size={12} /> With {helperName(visit)} ({visit.consent.relationship})</span>}
+            {helperName(visit) && <span className="tk-chip tk-chip-neutral"><Icon name="users" size={12} /> With {helperName(visit)} ({visit.consent?.relationship})</span>}
             {visit.audioOnly && <span className="tk-chip tk-chip-neutral"><Icon name="headphones" size={12} /> Audio only</span>}
           </div>
           <div className="tk-actions">
@@ -346,9 +352,9 @@ function Consult({ active, token, onBack, onEnd }) {
 export default function DeskPage() {
   const clinicName = useClinicName();
   const [token, setToken] = useState(readToken);
-  const [visits, setVisits] = useState([]);
+  const [visits, setVisits] = useState<DeskVisit[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [active, setActive] = useState(null);
+  const [active, setActive] = useState<ActiveVisit | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -359,10 +365,10 @@ export default function DeskPage() {
   const refresh = useCallback(async () => {
     if (!token) return;
     try {
-      setVisits((await api('GET', '/api/visits', { token })).visits);
+      setVisits((await api<{ visits: DeskVisit[] }>('GET', '/api/visits', { token })).visits);
       setLoaded(true);
     } catch (e) {
-      if (e.status === 401) signOut(); else setError(e.message);
+      if (e instanceof ApiError && e.status === 401) signOut(); else setError(messageOf(e));
     }
   }, [token, signOut]);
 
@@ -372,26 +378,28 @@ export default function DeskPage() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  const admit = async (visit) => {
+  const admit = async (visit: DeskVisit) => {
+    if (!token) return;
     setBusy(true);
     setError('');
     try {
-      const creds = await api('POST', `/api/visits/${visit.id}/admit`, { token });
+      const creds = await api<RoomCreds>('POST', `/api/visits/${visit.id}/admit`, { token });
       setActive({ visit, creds, startedAt: visit.admittedAt || new Date().toISOString() });
       refresh();
     } catch (e) {
-      setError(e.message);
+      setError(messageOf(e));
     } finally {
       setBusy(false);
     }
   };
-  const complete = async (visit) => {
+  const complete = async (visit: DeskVisit) => {
+    if (!token) return;
     try {
       await api('POST', `/api/visits/${visit.id}/complete`, { token });
       setActive(null);
       refresh();
     } catch (e) {
-      setError(e.message);
+      setError(messageOf(e));
     }
   };
 
@@ -399,11 +407,11 @@ export default function DeskPage() {
   if (active) return <Consult active={active} token={token} onBack={() => setActive(null)} onEnd={() => complete(active.visit)} />;
 
   const staff = staffFromToken(token);
-  const byWait = (a, b) => (a.waitingSince || '').localeCompare(b.waitingSince || '');
+  const byWait = (a: DeskVisit, b: DeskVisit) => (a.waitingSince || '').localeCompare(b.waitingSince || '');
   const waiting = visits.filter((v) => v.status === 'waiting').sort(byWait);
   const live = visits.filter((v) => v.status === 'in_consult');
   const booked = visits.filter((v) => v.status === 'booked');
-  const longestWait = waiting.length ? since(waiting[0].waitingSince, now) : '—';
+  const longestWait = waiting[0] ? since(waiting[0].waitingSince, now) : '—';
   const hour = new Date(now).getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 

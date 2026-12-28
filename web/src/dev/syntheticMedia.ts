@@ -10,28 +10,29 @@
  * The camera shows the role, a moving bar and a frame counter (a frozen track is visible). The microphone plays a short
  * spoken clip on a loop (public/dev/<role>-speech.wav), so transcription and the AI scribe have real speech to work with.
  */
+type Role = 'patient' | 'doctor';
 const KEY = 'tk-synthetic';
-const ROLES = new Set(['patient', 'doctor']);
+const isRole = (value: string | null): value is Role => value === 'patient' || value === 'doctor';
 
-function requestedRole() {
+function requestedRole(): Role | null {
   const host = window.location.hostname;
   if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return null;
   const fromUrl = new URLSearchParams(window.location.search).get('synthetic');
   try {
-    if (ROLES.has(fromUrl)) sessionStorage.setItem(KEY, fromUrl);
+    if (isRole(fromUrl)) sessionStorage.setItem(KEY, fromUrl);
     if (fromUrl === 'off') sessionStorage.removeItem(KEY);
     const stored = sessionStorage.getItem(KEY);
-    return ROLES.has(stored) ? stored : null;
+    return isRole(stored) ? stored : null;
   } catch {
-    return ROLES.has(fromUrl) ? fromUrl : null;
+    return isRole(fromUrl) ? fromUrl : null;
   }
 }
 
-function cameraStream(role) {
+function cameraStream(role: Role) {
   const canvas = document.createElement('canvas');
   canvas.width = 640;
   canvas.height = 360;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d')!;
   let frame = 0;
   const draw = () => {
     frame += 1;
@@ -55,8 +56,8 @@ function cameraStream(role) {
   return stream;
 }
 
-async function micStream(role) {
-  const context = new (window.AudioContext || window.webkitAudioContext)();
+async function micStream(role: Role) {
+  const context = new AudioContext();
   const destination = context.createMediaStreamDestination();
   const response = await fetch(`/dev/${role}-speech.wav`);
   const buffer = await context.decodeAudioData(await response.arrayBuffer());
@@ -77,7 +78,7 @@ export function installSyntheticMediaIfRequested() {
   const role = requestedRole();
   const devices = navigator.mediaDevices;
   if (!role || !devices) return null;
-  const fake = [
+  const fake: Omit<MediaDeviceInfo, 'toJSON'>[] = [
     { deviceId: 'synthetic-camera', kind: 'videoinput', label: `Synthetic ${role} camera`, groupId: 'synthetic' },
     { deviceId: 'synthetic-mic', kind: 'audioinput', label: `Synthetic ${role} microphone`, groupId: 'synthetic' },
   ];

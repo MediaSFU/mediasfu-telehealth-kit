@@ -1,12 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { api, fill } from '../api.js';
-import LazyConsultRoom from '../room/LazyConsultRoom.jsx';
-import Shell from '../ui/Shell.jsx';
-import Icon, { Avatar } from '../ui/Icon.jsx';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError, fill, messageOf } from '../api.ts';
+import LazyConsultRoom from '../room/LazyConsultRoom.tsx';
+import type { ConsentTemplate, PatientView, RoomCreds } from '../types.ts';
+import Shell from '../ui/Shell.tsx';
+import Icon, { Avatar } from '../ui/Icon.tsx';
 
-const STEPS = [['check', 'Devices'], ['consent', 'Consent'], ['waiting', 'Waiting room']];
+type Step = 'check' | 'consent' | 'waiting';
+const STEPS: [id: Step, label: string][] = [['check', 'Devices'], ['consent', 'Consent'], ['waiting', 'Waiting room']];
 
-function Steps({ current }) {
+function Steps({ current }: { current: Step }) {
   const index = STEPS.findIndex(([id]) => id === current);
   return (
     <ol className="tk-steps" aria-label={`Step ${index + 1} of ${STEPS.length}`}>
@@ -20,7 +22,7 @@ function Steps({ current }) {
   );
 }
 
-function VisitCard({ visit }) {
+function VisitCard({ visit }: { visit: PatientView }) {
   return (
     <div className="tk-visit-card">
       <Avatar name={visit.doctorName} size={46} />
@@ -33,20 +35,18 @@ function VisitCard({ visit }) {
 }
 
 /** Live microphone level, so the patient can see the mic works before the visit. */
-function useMicLevel(stream) {
+function useMicLevel(stream: MediaStream | null) {
   const [level, setLevel] = useState(0);
   useEffect(() => {
     if (!stream || !stream.getAudioTracks().length) return undefined;
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return undefined;
-    const ctx = new Ctx();
+    const ctx = new AudioContext();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
     ctx.createMediaStreamSource(stream).connect(analyser);
     const data = new Uint8Array(analyser.frequencyBinCount);
-    let frame;
+    let frame = 0;
     let last = 0;
-    const loop = (t) => {
+    const loop = (t: number) => {
       frame = requestAnimationFrame(loop);
       if (t - last < 90) return;
       last = t;
@@ -61,7 +61,7 @@ function useMicLevel(stream) {
   return level;
 }
 
-function Meter({ level }) {
+function Meter({ level }: { level: number }) {
   const bars = 8;
   return (
     <span className="tk-meter" aria-hidden="true">
@@ -70,20 +70,22 @@ function Meter({ level }) {
   );
 }
 
-function DeviceStatus({ state, okText }) {
+type Devices = 'asking' | 'ok' | 'blocked';
+
+function DeviceStatus({ state, okText }: { state: Devices; okText?: string }) {
   if (state === 'ok') return <span className="tk-chip tk-chip-ok"><Icon name="check" size={12} strokeWidth={2.6} /> {okText}</span>;
   if (state === 'blocked') return <span className="tk-chip tk-chip-danger">Blocked</span>;
   return <span className="tk-chip tk-chip-neutral">Checking…</span>;
 }
 
-function DeviceCheck({ audioOnly, onDone }) {
-  const videoRef = useRef(null);
-  const [stream, setStream] = useState(null);
-  const [state, setState] = useState('asking');
+function DeviceCheck({ audioOnly, onDone }: { audioOnly: boolean; onDone: () => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [state, setState] = useState<Devices>('asking');
   const level = useMicLevel(stream);
 
   useEffect(() => {
-    let current;
+    let current: MediaStream | undefined;
     navigator.mediaDevices?.getUserMedia({ audio: true, video: !audioOnly })
       .then((s) => {
         current = s;
@@ -141,12 +143,12 @@ function DeviceCheck({ audioOnly, onDone }) {
   );
 }
 
-function Consent({ visit, template, token, onDone }) {
+function Consent({ visit, template, token, onDone }: { visit: PatientView; template: ConsentTemplate; token: string; onDone: (visit: PatientView) => void }) {
   const [consult, setConsult] = useState(false);
   const [helper, setHelper] = useState(false);
   const [givenBy, setGivenBy] = useState('');
   const [relationship, setRelationship] = useState('');
-  const [recording, setRecording] = useState(null);
+  const [recording, setRecording] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const values = { doctorName: visit.doctorName, clinicName: visit.clinicName };
@@ -156,13 +158,13 @@ function Consent({ visit, template, token, onDone }) {
     setError('');
     setBusy(true);
     try {
-      const next = await api('POST', `/api/visits/${visit.id}/consent`, {
+      const next = await api<PatientView>('POST', `/api/visits/${visit.id}/consent`, {
         token,
         body: { consult: true, recording, version: template.version, givenBy: helper ? givenBy : '', relationship: helper ? relationship : 'self' },
       });
       onDone(next);
     } catch (e) {
-      setError(e.message);
+      setError(messageOf(e));
       setBusy(false);
     }
   };
@@ -220,8 +222,8 @@ function Consent({ visit, template, token, onDone }) {
   );
 }
 
-function Waiting({ visit }) {
-  const ahead = visit.queuePosition > 1 ? visit.queuePosition - 1 : 0;
+function Waiting({ visit }: { visit: PatientView }) {
+  const ahead = visit.queuePosition && visit.queuePosition > 1 ? visit.queuePosition - 1 : 0;
   return (
     <div className="tk-card tk-center tk-fade-in">
       <div className="tk-wait-hero">
@@ -245,41 +247,41 @@ function Waiting({ visit }) {
   );
 }
 
-export default function PatientVisit({ visitId, token }) {
-  const [visit, setVisit] = useState(null);
-  const [template, setTemplate] = useState(null);
-  const [step, setStep] = useState('loading');
-  const [creds, setCreds] = useState(null);
+export default function PatientVisit({ visitId, token }: { visitId: string; token: string | null }) {
+  const [visit, setVisit] = useState<PatientView | null>(null);
+  const [template, setTemplate] = useState<ConsentTemplate | null>(null);
+  const [step, setStep] = useState<Step | 'loading' | 'room' | 'done'>('loading');
+  const [creds, setCreds] = useState<RoomCreds | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!token) { setError('This visit link is incomplete. Ask the clinic to send it again.'); return; }
-    Promise.all([api('GET', `/api/visits/${visitId}`, { token }), api('GET', '/api/consent-template')])
+    Promise.all([api<PatientView>('GET', `/api/visits/${visitId}`, { token }), api<ConsentTemplate>('GET', '/api/consent-template')])
       .then(([v, t]) => {
         setVisit(v);
         setTemplate(t);
         setStep(v.status === 'booked' ? 'check' : v.status === 'completed' ? 'done' : 'waiting');
       })
-      .catch((e) => setError(e.status === 401 ? 'This visit link has expired. Ask the clinic for a new one.' : e.message));
+      .catch((e) => setError(e instanceof ApiError && e.status === 401 ? 'This visit link has expired. Ask the clinic for a new one.' : messageOf(e)));
   }, [visitId, token]);
 
   // While waiting, poll until the doctor admits the patient, then fetch room credentials once.
   useEffect(() => {
-    if (step !== 'waiting') return undefined;
+    if (step !== 'waiting' || !token) return undefined;
     let stopped = false;
     const tick = async () => {
       try {
-        const v = await api('GET', `/api/visits/${visitId}`, { token });
+        const v = await api<PatientView>('GET', `/api/visits/${visitId}`, { token });
         if (stopped) return;
         setVisit(v);
         if (v.status === 'in_consult') {
-          const c = await api('POST', `/api/visits/${visitId}/join`, { token });
+          const c = await api<RoomCreds>('POST', `/api/visits/${visitId}/join`, { token });
           if (!stopped) { setCreds(c); setStep('room'); }
         } else if (v.status === 'completed') {
           setStep('done');
         }
       } catch (e) {
-        if (!stopped && e.status !== 409) setError(e.message);
+        if (!stopped && !(e instanceof ApiError && e.status === 409)) setError(messageOf(e));
       }
     };
     tick();
@@ -287,7 +289,7 @@ export default function PatientVisit({ visitId, token }) {
     return () => { stopped = true; clearInterval(timer); };
   }, [step, visitId, token]);
 
-  if (step === 'room' && !error) return <LazyConsultRoom creds={creds} title={visit?.doctorName} onLeave={() => setStep('done')} />;
+  if (step === 'room' && creds && !error) return <LazyConsultRoom creds={creds} title={visit?.doctorName} onLeave={() => setStep('done')} />;
 
   let body;
   if (error) {
@@ -298,7 +300,7 @@ export default function PatientVisit({ visitId, token }) {
         <p className="tk-lede">{error}</p>
       </div>
     );
-  } else if (step === 'loading') {
+  } else if (step === 'loading' || !visit || !template || !token) {
     body = <div className="tk-card tk-center"><div className="tk-spinner" style={{ borderColor: 'var(--tk-line)', borderTopColor: 'var(--tk-accent)' }} /><p className="tk-muted">Opening your visit…</p></div>;
   } else if (step === 'check') {
     body = <DeviceCheck audioOnly={visit.audioOnly} onDone={() => setStep('consent')} />;
@@ -317,12 +319,12 @@ export default function PatientVisit({ visitId, token }) {
     );
   }
 
-  const showFlow = !error && ['check', 'consent', 'waiting'].includes(step);
+  const current = !error && STEPS.find(([id]) => id === step)?.[0];
   return (
     <Shell clinicName={visit?.clinicName} end={<span className="tk-secure"><Icon name="lock" size={14} /> Private visit</span>}>
       <main className="tk-page tk-patient">
-        {showFlow && <Steps current={step} />}
-        {showFlow && visit && <VisitCard visit={visit} />}
+        {current && <Steps current={current} />}
+        {current && visit && <VisitCard visit={visit} />}
         {body}
       </main>
     </Shell>

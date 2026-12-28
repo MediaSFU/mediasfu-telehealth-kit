@@ -55,8 +55,8 @@ npm run dev
 3. Back at the desk, press **Admit**.
 
 You should see both sides enter the visit. In this mode the video area shows a placeholder; the next section turns on real
-video. The server's tests run with `npm test` in `server/`, and `npm run typecheck`
-checks its types.
+video. The server's tests run with `npm test` in `server/`. `npm run typecheck`
+checks the types, in `server/` and in `web/`.
 
 ## Turn on real video
 
@@ -127,7 +127,7 @@ patient phone / browser                    clinic desk (browser)
 | Folder | What it is |
 |---|---|
 | `server/` | Node + Express, in TypeScript. What a visit and a note hold is described in `server/src/types.ts`. Visits, waiting-room queue, consent records, room proxy, note storage and signing, MediaSFU webhooks. Tests in `server/test/`. |
-| `web/` | React (Vite) on `mediasfu-reactjs`. `/desk` for clinic staff; `/visit/:id#t=…` for patients. |
+| `web/` | React (Vite) on `mediasfu-reactjs`, in TypeScript. `/desk` for clinic staff; `/visit/:id#t=…` for patients. |
 | `flutter/` | Flutter patient app on `mediasfu_sdk`: open link → consent → waiting room → consult. |
 | `scribe/` | The AI scribe prompt for MediaSFU AI notes, the visit-note JSON schema, and an example output. |
 | `server/consent/consent-v1.json` | Consent wording (template). |

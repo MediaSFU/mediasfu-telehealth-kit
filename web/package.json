@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^6.7.2",
@@ -15,7 +16,7 @@
     "@fortawesome/react-fontawesome": "^0.2.2",
     "@mediapipe/selfie_segmentation": "^0.1.1675465747",
     "bootstrap": "^5.3.3",
-    "mediasfu-reactjs": "^4.8.0",
+    "mediasfu-reactjs": "^4.9.2",
     "mediasoup-client": "^3.20.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -23,7 +24,11 @@
     "universal-cookie": "^7.2.2"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.9",
     "vite": "^5.4.11"
   }
 }

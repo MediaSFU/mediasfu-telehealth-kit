@@ -1,27 +1,31 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../api.js';
-import Icon from '../ui/Icon.jsx';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, ApiError, messageOf } from '../api.ts';
+import type { DeskVisit, DraftState, PrescriptionItem, VisitNote } from '../types.ts';
+import Icon from '../ui/Icon.tsx';
 import { extractVisitNote } from '../../../server/src/scribe.ts';
 
-const SUMMARY_FIELDS = [
+type Summary = VisitNote['summary'];
+type Prescription = VisitNote['prescriptionDraft'];
+
+const SUMMARY_FIELDS: [key: Exclude<keyof Summary, 'redFlags' | 'followUp'>, label: string][] = [
   ['chiefComplaint', 'Chief complaint'],
   ['history', 'History'],
   ['examination', 'Examination (observed on video or reported)'],
   ['assessment', 'Assessment'],
   ['plan', 'Plan'],
 ];
-const ITEM_FIELDS = ['medicine', 'strength', 'dose', 'frequency', 'duration', 'route', 'instructions'];
-const lines = (list) => (list || []).join('\n');
-const toList = (value) => value.split('\n').map((s) => s.trim()).filter(Boolean);
+const ITEM_FIELDS = ['strength', 'dose', 'frequency', 'duration', 'route', 'instructions'] as const;
+const lines = (list?: string[]) => (list || []).join('\n');
+const toList = (value: string) => value.split('\n').map((s) => s.trim()).filter(Boolean);
 
 /** Pulls the JSON block out of the AI note taker's output (Markdown note + fenced json), or accepts bare JSON. */
-export function extractNoteJson(textValue) {
+export function extractNoteJson(textValue: string): VisitNote {
   const { note, errors } = extractVisitNote(textValue);
   if (!note) throw new Error(errors.join(' '));
   return note;
 }
 
-const DRAFT_MESSAGES = {
+const DRAFT_MESSAGES: Partial<Record<DraftState['status'], string>> = {
   not_ready: 'No AI note for this room yet. It is made when the consult ends.',
   no_transcript: 'MediaSFU finished without a transcript. No AI draft was created. Write the note yourself or check the scribe configuration before another consult.',
   generation_failed: 'MediaSFU could not generate the AI note. Write the note yourself or check the AI provider configuration.',
@@ -32,12 +36,12 @@ const DRAFT_MESSAGES = {
   ignored_signed: 'An AI draft arrived after the note was signed. The signed note is unchanged.',
 };
 
-export default function NoteEditor({ visit, token }) {
-  const [note, setNote] = useState(null);
+export default function NoteEditor({ visit, token }: { visit: DeskVisit; token: string }) {
+  const [note, setNote] = useState<VisitNote | null>(null);
   const [paste, setPaste] = useState('');
   const [signer, setSigner] = useState({ signedBy: visit.doctorName, registrationNumber: '' });
   const [message, setMessage] = useState('');
-  const [aiDraft, setAiDraft] = useState({ status: 'none' });
+  const [aiDraft, setAiDraft] = useState<DraftState>({ status: 'none' });
   const [fetching, setFetching] = useState(false);
   const [saving, setSaving] = useState(false);
   const edited = useRef(false);
@@ -47,18 +51,18 @@ export default function NoteEditor({ visit, token }) {
     edited.current = false;
     setNote(null);
     setAiDraft({ status: 'none' });
-    api('GET', `/api/visits/${visit.id}/note`, { token })
+    api<VisitNote>('GET', `/api/visits/${visit.id}/note`, { token })
       .then((next) => { if (!stopped) setNote(next); })
-      .catch((e) => { if (!stopped) setMessage(e.message); });
+      .catch((e) => { if (!stopped) setMessage(messageOf(e)); });
     return () => { stopped = true; };
   }, [visit.id, token]);
 
-  const receiveDraft = useCallback(async (next, isCurrent = () => true) => {
+  const receiveDraft = useCallback(async (next: DraftState, isCurrent: () => boolean = () => true): Promise<DraftState['status']> => {
     if (next.status !== 'loaded') {
       if (isCurrent()) setAiDraft(next);
       return next.status;
     }
-    const arrived = await api('GET', `/api/visits/${visit.id}/note`, { token });
+    const arrived = await api<VisitNote>('GET', `/api/visits/${visit.id}/note`, { token });
     if (!isCurrent()) return next.status;
     // Server-side overwrite protection cannot see text the doctor has not saved yet.
     if (edited.current) {
@@ -78,7 +82,7 @@ export default function NoteEditor({ visit, token }) {
     let stopped = false;
     const check = async () => {
       try {
-        const next = await api('GET', `/api/visits/${visit.id}/ai-draft`, { token });
+        const next = await api<DraftState>('GET', `/api/visits/${visit.id}/ai-draft`, { token });
         if (stopped) return;
         await receiveDraft(next, () => !stopped);
       } catch { /* keep the editor usable; the next check retries */ }
@@ -90,9 +94,9 @@ export default function NoteEditor({ visit, token }) {
 
   if (!note) return <aside className="tk-notes"><div className="tk-notes-body"><p className="tk-muted">{message || 'Loading the note…'}</p></div></aside>;
   const signed = note.review?.status === 'signed';
-  const setSummary = (key, value) => { edited.current = true; setNote({ ...note, summary: { ...note.summary, [key]: value } }); };
-  const setRx = (patch) => { edited.current = true; setNote({ ...note, prescriptionDraft: { ...note.prescriptionDraft, ...patch } }); };
-  const setItem = (i, key, value) => setRx({ items: note.prescriptionDraft.items.map((it, j) => (j === i ? { ...it, [key]: value } : it)) });
+  const setSummary = <Key extends keyof Summary>(key: Key, value: Summary[Key]) => { edited.current = true; setNote({ ...note, summary: { ...note.summary, [key]: value } }); };
+  const setRx = (patch: Partial<Prescription>) => { edited.current = true; setNote({ ...note, prescriptionDraft: { ...note.prescriptionDraft, ...patch } }); };
+  const setItem = (i: number, key: keyof PrescriptionItem, value: string) => setRx({ items: note.prescriptionDraft.items.map((it, j) => (j === i ? { ...it, [key]: value } : it)) });
 
   const importScribe = () => {
     try {
@@ -102,29 +106,30 @@ export default function NoteEditor({ visit, token }) {
       setPaste('');
       setMessage('AI draft loaded. Check every field before saving.');
     } catch (error) {
-      setMessage(`The draft was not loaded. ${error.message}`);
+      setMessage(`The draft was not loaded. ${messageOf(error)}`);
     }
   };
   const fetchDraft = async () => {
     setFetching(true);
     try {
-      const next = await api('POST', `/api/visits/${visit.id}/ai-draft/fetch`, { token });
+      const next = await api<DraftState>('POST', `/api/visits/${visit.id}/ai-draft/fetch`, { token });
       const status = await receiveDraft(next);
       setMessage(DRAFT_MESSAGES[status] || '');
     } catch (e) {
-      setMessage(e.message);
+      setMessage(messageOf(e));
     } finally {
       setFetching(false);
     }
   };
   const useArrivedDraft = () => {
     edited.current = true;
+    if (!aiDraft.note) return;
     setNote({ ...aiDraft.note, review: { status: 'draft' } });
     setAiDraft({ ...aiDraft, status: 'loaded' });
     setMessage('AI draft loaded in place of your draft. Check every field, then save.');
   };
   const persistDraft = async () => {
-    const saved = await api('PUT', `/api/visits/${visit.id}/note`, { token, body: note });
+    const saved = await api<VisitNote>('PUT', `/api/visits/${visit.id}/note`, { token, body: note });
     setNote(saved);
     return saved;
   };
@@ -134,7 +139,7 @@ export default function NoteEditor({ visit, token }) {
       await persistDraft();
       setMessage('Draft saved.');
     } catch (e) {
-      setMessage(e.details ? `${e.message}: ${e.details.join(' ')}` : e.message);
+      setMessage(e instanceof ApiError && e.details ? `${e.message}: ${e.details.join(' ')}` : messageOf(e));
     } finally {
       setSaving(false);
     }
@@ -143,16 +148,16 @@ export default function NoteEditor({ visit, token }) {
     setSaving(true);
     try {
       await persistDraft();
-      setNote(await api('POST', `/api/visits/${visit.id}/note/sign`, { token, body: signer }));
+      setNote(await api<VisitNote>('POST', `/api/visits/${visit.id}/note/sign`, { token, body: signer }));
       setMessage('Signed. The note can no longer be edited.');
     } catch (e) {
-      setMessage(e.message);
+      setMessage(messageOf(e));
     } finally {
       setSaving(false);
     }
   };
 
-  const draftTone = { loaded: 'ok', ready: 'info', invalid: 'warn', generation_failed: 'warn', no_transcript: 'warn', consent_declined: 'info', not_ready: 'info', ignored_signed: 'info' }[aiDraft.status] || 'info';
+  const draftTone = ({ loaded: 'ok', ready: 'info', invalid: 'warn', generation_failed: 'warn', no_transcript: 'warn', consent_declined: 'info', not_ready: 'info', ignored_signed: 'info' } as Partial<Record<DraftState['status'], string>>)[aiDraft.status] || 'info';
   const ITEM_LABELS = { strength: 'Strength', dose: 'Dose', frequency: 'Frequency', duration: 'Duration', route: 'Route', instructions: 'Instructions' };
 
   return (
@@ -228,7 +233,7 @@ export default function NoteEditor({ visit, token }) {
                       onClick={() => setRx({ items: note.prescriptionDraft.items.filter((_, j) => j !== i) })}><Icon name="trash" size={16} /></button>
                   )}
                 </div>
-                {ITEM_FIELDS.filter((key) => key !== 'medicine').map((key) => (
+                {ITEM_FIELDS.map((key) => (
                   <label key={key} className={`tk-rx-label ${key === 'instructions' ? 'tk-rx-wide' : ''}`}>
                     {ITEM_LABELS[key]}
                     <input className="tk-input" aria-label={`${ITEM_LABELS[key]} ${i + 1}`} value={item[key] || ''} onChange={(e) => setItem(i, key, e.target.value)} />
@@ -247,7 +252,7 @@ export default function NoteEditor({ visit, token }) {
         {message && <div className="tk-notice" role="status"><Icon name="info" /><span>{message}</span></div>}
       </div>
 
-      {signed ? (
+      {note.review.status === 'signed' ? (
         <div className="tk-sign">
           <div className="tk-notice tk-notice-ok"><Icon name="checkCircle" />
             <span>Signed by <strong>{note.review.signedBy}</strong> ({note.review.registrationNumber}) on {new Date(note.review.signedAt).toLocaleString()}. The note is locked.</span>
