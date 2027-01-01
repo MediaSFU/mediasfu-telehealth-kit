@@ -19,6 +19,10 @@ any connection, and sign a visit note that AI has drafted.
 Want the smallest possible start instead? See
 [starter-nextjs-telehealth](https://github.com/MediaSFU/starter-nextjs-telehealth).
 
+**Add more when you need it:** [live translation](https://mediasfu.com/live-translation-api) in 50+ languages, [AI agents by web and phone](https://mediasfu.com/ai-agents) and [widgets](https://mediasfu.com/widgets/) for your website.
+
+**Already meeting in Zoom, Teams or Google Meet?** [Meeting Assist](https://mediasfu.com/meeting-assist) adds live translation, captions and AI notes to the call you are in, with the Chrome extension or the MediaSFU app on Windows, Mac, Linux, iPhone and Android. Nobody else in the call installs anything. It's a separate MediaSFU product.
+
 ## Quick start (no MediaSFU account needed)
 
 You need Node.js 22.18 or newer. It runs the server's TypeScript files as they are, so there is nothing to build. An older version
